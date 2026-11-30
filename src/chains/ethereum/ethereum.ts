@@ -401,8 +401,8 @@ export class Ethereum {
 
   /**
    * A gas limit for one contract call: the node's estimate with a margin, never below the
-   * route's fixed figure. Every transaction Gateway sends on an EVM chain takes its limit
-   * from here or from `txGasLimitWithMargin`.
+   * route's fixed figure. Every transaction Gateway builds itself on an EVM chain takes its
+   * limit from here or from `txGasLimitWithMargin`; 0x sends the gas figure its API simulated.
    *
    * The fixed figures were chosen for the common case, and a call that needs more reverts
    * out of gas after paying for every unit up to the limit - a Uniswap CLMM close on mainnet
