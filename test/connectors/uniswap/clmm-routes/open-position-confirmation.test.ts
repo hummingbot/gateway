@@ -82,7 +82,20 @@ const primeMocks = (receipt: any, uniswapOverrides: Record<string, any> = {}) =>
   }));
 };
 
-const open = (server: any) =>
+const MINTED_RECEIPT = {
+  status: 1,
+  transactionHash: txHash,
+  logs: [
+    {
+      address: getUniswapV3NftManagerAddress('base'),
+      topics: [TRANSFER_TOPIC, ZERO_TOPIC, ZERO_TOPIC, BigNumber.from(987654).toHexString()],
+    },
+  ],
+  gasUsed: BigNumber.from(21_000),
+  effectiveGasPrice: BigNumber.from('1000000000'),
+};
+
+const open = (server: any, payload: Record<string, unknown> = { baseTokenAmount: 0.1, quoteTokenAmount: 300 }) =>
   server.inject({
     method: 'POST',
     url: '/open',
@@ -93,8 +106,7 @@ const open = (server: any) =>
       poolAddress,
       lowerPrice: 2500,
       upperPrice: 3500,
-      baseTokenAmount: 0.1,
-      quoteTokenAmount: 300,
+      ...payload,
     },
   });
 
@@ -142,18 +154,7 @@ describe('POST /open-position (Uniswap V3 CLMM) — transaction confirmation', (
   });
 
   it('returns the position ID read from the NFT mint log on confirmation', async () => {
-    primeMocks({
-      status: 1,
-      transactionHash: txHash,
-      logs: [
-        {
-          address: getUniswapV3NftManagerAddress('base'),
-          topics: [TRANSFER_TOPIC, ZERO_TOPIC, ZERO_TOPIC, BigNumber.from(987654).toHexString()],
-        },
-      ],
-      gasUsed: BigNumber.from(21_000),
-      effectiveGasPrice: BigNumber.from('1000000000'),
-    });
+    primeMocks(MINTED_RECEIPT);
 
     const response = await open(server);
 
@@ -171,5 +172,32 @@ describe('POST /open-position (Uniswap V3 CLMM) — transaction confirmation', (
 
     expect(response.statusCode).toBe(500);
     expect(parseWire(response.body).message).toContain('pool state fetch exploded');
+  });
+
+  // #757: given one amount, the other side is what that amount needs at the current price, as
+  // quote-liquidity works it out. Passing a zero for the other side to Position.fromAmounts gave
+  // an in-range position zero liquidity and the route answered 500 "ZERO_LIQUIDITY".
+  it.each([
+    ['base only', { baseTokenAmount: 0.1 }],
+    ['quote only', { quoteTokenAmount: 300 }],
+  ])('opens an in-range position from the %s amount, taking the other side from it', async (_label, amounts) => {
+    primeMocks(MINTED_RECEIPT);
+
+    const response = await open(server, amounts);
+
+    expect(response.statusCode).toBe(200);
+    const body = parseWire(response.body);
+    expect(Number(body.data.baseTokenAmountAdded)).toBeGreaterThan(0);
+    expect(Number(body.data.quoteTokenAmountAdded)).toBeGreaterThan(0);
+  });
+
+  it('refuses with a 400 when the one amount given is the token a range does not take', async () => {
+    primeMocks(MINTED_RECEIPT);
+
+    // a range wholly above ~3000 USDC/WETH holds only WETH (token0); USDC alone cannot fund it
+    const response = await open(server, { lowerPrice: 3500, upperPrice: 4000, quoteTokenAmount: 300 });
+
+    expect(response.statusCode).toBe(400);
+    expect(parseWire(response.body).message).toContain('a range above the current price takes only WETH');
   });
 });

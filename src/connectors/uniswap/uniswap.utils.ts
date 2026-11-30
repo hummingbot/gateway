@@ -1,11 +1,12 @@
 import { Contract } from '@ethersproject/contracts';
 import { Token } from '@uniswap/sdk-core';
-import { FeeAmount, Pool as V3Pool, SqrtPriceMath, TickMath } from '@uniswap/v3-sdk';
+import { FeeAmount, Pool as V3Pool, Position, SqrtPriceMath, TickMath } from '@uniswap/v3-sdk';
 import { FastifyInstance } from 'fastify';
 import JSBI from 'jsbi';
 
 import { Ethereum } from '../../chains/ethereum/ethereum';
 import { BinLiquidity } from '../../schemas/clmm-schema';
+import { httpErrors } from '../../services/error-handler';
 import { logger } from '../../services/logger';
 import { computeV3BinDistribution, V3SqrtPriceMath, V3TickMath } from '../clmm-v3-utils';
 
@@ -350,4 +351,42 @@ export async function computeUniswapBinDistribution(args: {
     tickMath: uniswapTickMath,
     sqrtPriceMath: uniswapSqrtPriceMath,
   });
+}
+
+/**
+ * The V3 position that the given raw token amounts fund, at the pool's current price.
+ *
+ * With one amount given, the other side is whatever that amount needs, the way quote-liquidity
+ * works it out. `Position.fromAmounts` with a zero on one side gives an in-range position zero
+ * liquidity, which the position manager refuses (ZERO_LIQUIDITY) (#757).
+ */
+export function v3PositionFromAmounts(
+  pool: V3Pool,
+  tickLower: number,
+  tickUpper: number,
+  amount0: JSBI,
+  amount1: JSBI,
+): Position {
+  const has0 = JSBI.greaterThan(amount0, JSBI.BigInt(0));
+  const has1 = JSBI.greaterThan(amount1, JSBI.BigInt(0));
+  if (!has0 && !has1) {
+    throw httpErrors.badRequest('Either base or quote token amount must be provided');
+  }
+  // A range above the current price takes only token0 and one below it only token1. Given only
+  // the other token, the SDK sizes the position as if the missing side were unlimited.
+  const noLiquidity = httpErrors.badRequest(
+    `The amounts given add no liquidity in this range: a range above the current price takes only ` +
+      `${pool.token0.symbol}, a range below it takes only ${pool.token1.symbol}.`,
+  );
+  if (!has0 && pool.tickCurrent < tickLower) throw noLiquidity;
+  if (!has1 && pool.tickCurrent >= tickUpper) throw noLiquidity;
+
+  const position =
+    has0 && has1
+      ? Position.fromAmounts({ pool, tickLower, tickUpper, amount0, amount1, useFullPrecision: true })
+      : has0
+        ? Position.fromAmount0({ pool, tickLower, tickUpper, amount0, useFullPrecision: true })
+        : Position.fromAmount1({ pool, tickLower, tickUpper, amount1 });
+  if (JSBI.equal(position.liquidity, JSBI.BigInt(0))) throw noLiquidity;
+  return position;
 }

@@ -1,6 +1,6 @@
 import { Contract } from '@ethersproject/contracts';
 import { CurrencyAmount, Percent } from '@uniswap/sdk-core';
-import { Position, NonfungiblePositionManager, computePoolAddress } from '@uniswap/v3-sdk';
+import { NonfungiblePositionManager, computePoolAddress } from '@uniswap/v3-sdk';
 import { BigNumber } from 'ethers';
 import JSBI from 'jsbi';
 
@@ -12,7 +12,7 @@ import { toRawAmount } from '../../../services/raw-amount';
 import { Uniswap } from '../uniswap';
 import { UniswapConfig } from '../uniswap.config';
 import { getUniswapV3NftManagerAddress, POSITION_MANAGER_ABI, getUniswapV3FactoryAddress } from '../uniswap.contracts';
-import { formatTokenAmount } from '../uniswap.utils';
+import { formatTokenAmount, v3PositionFromAmounts } from '../uniswap.utils';
 
 // Default gas limit for CLMM add liquidity operations
 const CLMM_ADD_LIQUIDITY_GAS_LIMIT = 600000;
@@ -63,38 +63,21 @@ export async function addLiquidity(
 
   const slippageTolerance = new Percent(Math.floor(slippagePct * 100), 10000);
 
-  const baseTokenSymbol = token0.symbol === 'WETH' ? token0.symbol : token1.symbol;
-  const isBaseToken0 = token0.symbol === baseTokenSymbol;
+  // token0 is base and token1 quote, as pool-info and position-info name them for this pool
+  let token0Amount = CurrencyAmount.fromRawAmount(
+    token0,
+    baseTokenAmount !== undefined ? JSBI.BigInt(toRawAmount(baseTokenAmount, token0.decimals)) : 0,
+  );
+  let token1Amount = CurrencyAmount.fromRawAmount(
+    token1,
+    quoteTokenAmount !== undefined ? JSBI.BigInt(toRawAmount(quoteTokenAmount, token1.decimals)) : 0,
+  );
 
-  let token0Amount = CurrencyAmount.fromRawAmount(token0, 0);
-  let token1Amount = CurrencyAmount.fromRawAmount(token1, 0);
-
-  if (baseTokenAmount !== undefined) {
-    const baseAmountRaw = toRawAmount(baseTokenAmount, isBaseToken0 ? token0.decimals : token1.decimals);
-    if (isBaseToken0) {
-      token0Amount = CurrencyAmount.fromRawAmount(token0, JSBI.BigInt(baseAmountRaw));
-    } else {
-      token1Amount = CurrencyAmount.fromRawAmount(token1, JSBI.BigInt(baseAmountRaw));
-    }
-  }
-
-  if (quoteTokenAmount !== undefined) {
-    const quoteAmountRaw = toRawAmount(quoteTokenAmount, isBaseToken0 ? token1.decimals : token0.decimals);
-    if (isBaseToken0) {
-      token1Amount = CurrencyAmount.fromRawAmount(token1, JSBI.BigInt(quoteAmountRaw));
-    } else {
-      token0Amount = CurrencyAmount.fromRawAmount(token0, JSBI.BigInt(quoteAmountRaw));
-    }
-  }
-
-  const newPosition = Position.fromAmounts({
-    pool,
-    tickLower,
-    tickUpper,
-    amount0: token0Amount.quotient,
-    amount1: token1Amount.quotient,
-    useFullPrecision: true,
-  });
+  // One amount given: the position takes the other side from it, as quote-liquidity does (#757)
+  const newPosition = v3PositionFromAmounts(pool, tickLower, tickUpper, token0Amount.quotient, token1Amount.quotient);
+  // the allowance has to cover what the position manager is told to pull, not what was given
+  token0Amount = CurrencyAmount.fromRawAmount(token0, newPosition.mintAmounts.amount0);
+  token1Amount = CurrencyAmount.fromRawAmount(token1, newPosition.mintAmounts.amount1);
 
   const increaseLiquidityOptions = {
     tokenId: positionAddress,
@@ -175,17 +158,14 @@ export async function addLiquidity(
   const actualToken0Amount = formatTokenAmount(newPosition.mintAmounts.amount0.toString(), token0.decimals);
   const actualToken1Amount = formatTokenAmount(newPosition.mintAmounts.amount1.toString(), token1.decimals);
 
-  const actualBaseAmount = isBaseToken0 ? actualToken0Amount : actualToken1Amount;
-  const actualQuoteAmount = isBaseToken0 ? actualToken1Amount : actualToken0Amount;
-
   return {
     signature: outcome.signature,
     status: TransactionStatus.CONFIRMED,
     data: {
       poolAddress,
       fee: outcome.fee,
-      baseTokenAmountAdded: actualBaseAmount,
-      quoteTokenAmountAdded: actualQuoteAmount,
+      baseTokenAmountAdded: actualToken0Amount,
+      quoteTokenAmountAdded: actualToken1Amount,
     },
   };
 }

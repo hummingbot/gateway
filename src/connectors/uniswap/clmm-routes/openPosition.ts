@@ -1,6 +1,6 @@
 import { Contract } from '@ethersproject/contracts';
 import { CurrencyAmount, Percent } from '@uniswap/sdk-core';
-import { Position, NonfungiblePositionManager, MintOptions, nearestUsableTick } from '@uniswap/v3-sdk';
+import { NonfungiblePositionManager, MintOptions, nearestUsableTick } from '@uniswap/v3-sdk';
 import { BigNumber } from 'ethers';
 import JSBI from 'jsbi';
 
@@ -17,7 +17,7 @@ import { sanitizeErrorMessage } from '../../../services/sanitize';
 import { Uniswap } from '../uniswap';
 import { UniswapConfig } from '../uniswap.config';
 import { getUniswapV3NftManagerAddress } from '../uniswap.contracts';
-import { formatTokenAmount, getUniswapPoolInfo } from '../uniswap.utils';
+import { formatTokenAmount, getUniswapPoolInfo, v3PositionFromAmounts } from '../uniswap.utils';
 
 export async function openPosition(
   network: string,
@@ -117,15 +117,11 @@ export async function openPosition(
     }
   }
 
-  // Create the position
-  const position = Position.fromAmounts({
-    pool,
-    tickLower: lowerTick,
-    tickUpper: upperTick,
-    amount0: token0Amount.quotient,
-    amount1: token1Amount.quotient,
-    useFullPrecision: true,
-  });
+  // One amount given: the position takes the other side from it, as quote-liquidity does (#757)
+  const position = v3PositionFromAmounts(pool, lowerTick, upperTick, token0Amount.quotient, token1Amount.quotient);
+  // the allowance has to cover what the position manager is told to pull, not what was given
+  token0Amount = CurrencyAmount.fromRawAmount(token0, position.mintAmounts.amount0);
+  token1Amount = CurrencyAmount.fromRawAmount(token1, position.mintAmounts.amount1);
 
   // Get the mintOptions for creating the position
   const mintOptions: MintOptions = {

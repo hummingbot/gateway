@@ -1,6 +1,6 @@
 import { Contract } from '@ethersproject/contracts';
 import { CurrencyAmount, Percent } from '@pancakeswap/sdk';
-import { Position, NonfungiblePositionManager, MintOptions, nearestUsableTick } from '@pancakeswap/v3-sdk';
+import { NonfungiblePositionManager, MintOptions, nearestUsableTick } from '@pancakeswap/v3-sdk';
 import { BigNumber, utils } from 'ethers';
 import { Address } from 'viem';
 
@@ -13,7 +13,7 @@ import { sanitizeErrorMessage } from '../../../services/sanitize';
 import { Pancakeswap } from '../pancakeswap';
 import { PancakeswapConfig } from '../pancakeswap.config';
 import { getPancakeswapV3NftManagerAddress } from '../pancakeswap.contracts';
-import { formatTokenAmount, getPancakeswapPoolInfo } from '../pancakeswap.utils';
+import { formatTokenAmount, getPancakeswapPoolInfo, v3PositionFromAmounts } from '../pancakeswap.utils';
 
 // Default gas limit for CLMM open position operations
 const CLMM_OPEN_POSITION_GAS_LIMIT = 600000;
@@ -122,15 +122,11 @@ export async function openPosition(
     }
   }
 
-  // Create the position
-  const position = Position.fromAmounts({
-    pool,
-    tickLower: lowerTick,
-    tickUpper: upperTick,
-    amount0: token0Amount.quotient,
-    amount1: token1Amount.quotient,
-    useFullPrecision: true,
-  });
+  // One amount given: the position takes the other side from it, as quote-liquidity does (#757)
+  const position = v3PositionFromAmounts(pool, lowerTick, upperTick, token0Amount.quotient, token1Amount.quotient);
+  // the allowance has to cover what the position manager is told to pull, not what was given
+  token0Amount = CurrencyAmount.fromRawAmount(token0, position.mintAmounts.amount0);
+  token1Amount = CurrencyAmount.fromRawAmount(token1, position.mintAmounts.amount1);
 
   // Get the mintOptions for creating the position
   const mintOptions: MintOptions = {
