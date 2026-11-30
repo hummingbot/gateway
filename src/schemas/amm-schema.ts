@@ -275,6 +275,8 @@ export const PositionDetailSchema = Type.Object(
     }),
     baseTokenAmount: DecimalNumber({}),
     quoteTokenAmount: DecimalNumber({}),
+    baseFeeAmount: Type.Optional(DecimalNumber({ description: 'Unclaimed trading fees in the base token' })),
+    quoteFeeAmount: Type.Optional(DecimalNumber({ description: 'Unclaimed trading fees in the quote token' })),
   },
   { $id: 'PositionDetail' },
 );
@@ -290,6 +292,11 @@ export const PositionInfoSchema = Type.Object(
     baseTokenAmount: DecimalNumber({}),
     quoteTokenAmount: DecimalNumber({}),
     price: DecimalNumber({}),
+    // Unclaimed trading fees, for AMMs whose positions accrue them apart from the reserves
+    // (Meteora DAMM v2). Fungible-LP AMMs (Raydium, Uniswap V2) fold fees into the reserves
+    // the LP tokens already claim, and omit these.
+    baseFeeAmount: Type.Optional(DecimalNumber({ description: 'Unclaimed trading fees in the base token' })),
+    quoteFeeAmount: Type.Optional(DecimalNumber({ description: 'Unclaimed trading fees in the quote token' })),
     // Per-position breakdown for non-fungible-LP AMMs. When a wallet holds multiple positions in a
     // pool, the top-level amounts are the aggregate and each entry here is individually addressable
     // (pass its positionAddress to remove-liquidity / add-liquidity). Omitted for fungible-LP AMMs.
