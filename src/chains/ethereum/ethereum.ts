@@ -1421,6 +1421,11 @@ export class Ethereum {
    * The native currency is always included.
    */
   public async getTokenBalances(address: string, tokens?: string[]): Promise<WalletTokenBalance[]> {
+    try {
+      Ethereum.validateAddress(address);
+    } catch {
+      throw badRequest(`Invalid Ethereum address: ${address}`);
+    }
     const found = new Map<string, WalletTokenBalance>();
     const report: ReportBalance = (key, symbol, address, balance) => found.set(key, { key, symbol, address, balance });
 
