@@ -1,5 +1,5 @@
 import { Provider, TransactionResponse } from '@ethersproject/abstract-provider';
-import { BigNumber, Contract, ContractTransaction, providers, utils, Wallet, ethers } from 'ethers';
+import { BigNumber, BigNumberish, Contract, ContractTransaction, providers, utils, Wallet, ethers } from 'ethers';
 import { getAddress } from 'ethers/lib/utils';
 import fse from 'fs-extra';
 
@@ -16,6 +16,7 @@ import { TokenService } from '../../services/token-service';
 import { walletPath, isHardwareWallet as checkIsHardwareWallet } from '../../wallet/utils';
 import { ReportBalance, WalletTokenBalance, balancesByKey } from '../wallet-balances';
 
+import { EthereumLedger } from './ethereum-ledger';
 import { getEthereumNetworkConfig, getEthereumChainConfig } from './ethereum.config';
 import { EtherscanService } from './etherscan-service';
 
@@ -46,9 +47,21 @@ export type EthereumTransactionOutcome =
  */
 export const APPROVE_GAS_LIMIT_FLOOR = 150000;
 
+/** The call an operation makes. `Ethereum.sendTransactionForWallet` fills in everything else. */
+export interface EvmCall {
+  to: string;
+  data: string;
+  /** Native value in wei, as anything BigNumber.from accepts. */
+  value?: BigNumberish;
+  /** Floor under the estimated gas limit: the figure that worked before estimates. */
+  gasLimit: number;
+  /** What the transaction does, for logs and gas-estimate errors. */
+  description: string;
+}
+
 /**
  * The node's estimate with a margin, never below the floor; the error mapping behind
- * {@link Ethereum.gasLimitWithMargin} and {@link Ethereum.txGasLimitWithMargin}.
+ * {@link Ethereum.txGasLimitWithMargin}.
  */
 const marginOverEstimate = async (
   method: string,
@@ -401,8 +414,7 @@ export class Ethereum {
 
   /**
    * A gas limit for one contract call: the node's estimate with a margin, never below the
-   * route's fixed figure. Every transaction Gateway builds itself on an EVM chain takes its
-   * limit from here or from `txGasLimitWithMargin`; 0x sends the gas figure its API simulated.
+   * route's fixed figure.
    *
    * The fixed figures were chosen for the common case, and a call that needs more reverts
    * out of gas after paying for every unit up to the limit - a Uniswap CLMM close on mainnet
@@ -414,23 +426,9 @@ export class Ethereum {
    * When the node cannot estimate - the call would revert, or the RPC did not answer - the
    * call is refused with that reason and nothing is sent: a transaction sent blind at the
    * fixed figure either reverts on-chain with the fee paid, or runs out of gas the same way.
-   */
-  public async gasLimitWithMargin(
-    // the shape both ethers' and @ethersproject/contracts' Contract satisfy
-    contract: { estimateGas: Record<string, (...args: any[]) => Promise<BigNumber>> },
-    method: string,
-    args: unknown[],
-    overrides: Record<string, unknown>,
-    floor: number,
-    marginPct: number = 25,
-  ): Promise<number> {
-    return marginOverEstimate(method, () => contract.estimateGas[method](...args, overrides), floor, marginPct);
-  }
-
-  /**
-   * The same gas limit for a transaction built as raw calldata: a Ledger-signed call, an SDK
-   * multicall or router calldata. `tx.from` must be the sender, or the node estimates the
-   * call for the zero address and its storage, not the wallet's.
+   *
+   * `tx.from` must be the sender, or the node estimates the call for the zero address and its
+   * storage, not the wallet's.
    */
   public async txGasLimitWithMargin(
     label: string,
@@ -439,6 +437,59 @@ export class Ethereum {
     marginPct: number = 25,
   ): Promise<number> {
     return marginOverEstimate(label, () => this.provider.estimateGas(tx), floor, marginPct);
+  }
+  /**
+   * The one place an EVM operation sends its transaction.
+   *
+   * Builds the complete transaction - nonce, gas limit from eth_estimateGas plus a margin
+   * (never below `call.gasLimit`), fee fields - signs it with the wallet's key or its
+   * Ledger, and broadcasts it. A call the node cannot estimate is refused before anything
+   * is signed (see `txGasLimitWithMargin`).
+   */
+  public async sendTransactionForWallet(walletAddress: string, call: EvmCall): Promise<TransactionResponse> {
+    const from = Ethereum.validateAddress(walletAddress);
+    const value = BigNumber.from(call.value ?? 0);
+    const gasLimit = await this.txGasLimitWithMargin(
+      call.description,
+      { from, to: call.to, data: call.data, value },
+      call.gasLimit,
+    );
+    const gasOptions = await this.prepareGasOptions(undefined, gasLimit);
+    const tx = {
+      ...gasOptions,
+      to: call.to,
+      data: call.data,
+      value,
+      nonce: await this.provider.getTransactionCount(from, 'pending'),
+      chainId: this.chainId,
+    };
+
+    const signed = (await this.isHardwareWallet(from))
+      ? await new EthereumLedger().signTransaction(from, tx as any)
+      : await (await this.getWallet(from)).signTransaction(tx);
+    const response = await this.broadcastSignedTransaction(signed);
+    logger.info(`Sent ${call.description}: ${response.hash} (nonce ${tx.nonce}, gas limit ${gasLimit})`);
+    return response;
+  }
+
+  /** Broadcast a signed raw transaction, mapping node rejections to clear 400s. */
+  public async broadcastSignedTransaction(signed: string): Promise<TransactionResponse> {
+    try {
+      return await this.provider.sendTransaction(signed);
+    } catch (e: any) {
+      const reason = e.error?.message ?? e.reason ?? e.message;
+      if (e.code === 'INSUFFICIENT_FUNDS' || /insufficient funds/i.test(reason)) {
+        throw badRequest(
+          `Insufficient ${this.nativeTokenSymbol} to pay for the transaction's gas and value: ${reason}`,
+        );
+      }
+      if (e.code === 'NONCE_EXPIRED' || /nonce too low|already known|replacement/i.test(reason)) {
+        throw badRequest(
+          `The node refused the transaction's nonce (${reason}). Another transaction from this wallet used it; retry.`,
+        );
+      }
+      throw e;
+    }
   }
 
   /**
@@ -1004,34 +1055,6 @@ export class Ethereum {
    */
   public async getTransactionReceipt(txHash: string): Promise<providers.TransactionReceipt | null> {
     return this.provider.getTransactionReceipt(txHash);
-  }
-
-  /**
-   * Approve ERC-20 token spending
-   */
-  public async approveERC20(
-    contract: Contract,
-    wallet: Wallet,
-    spender: string,
-    amount: BigNumber,
-  ): Promise<providers.TransactionResponse> {
-    logger.info(`Approving ${amount.toString()} tokens for spender ${spender}`);
-
-    const gasLimit = await this.gasLimitWithMargin(
-      contract,
-      'approve',
-      [spender, amount],
-      { from: wallet.address },
-      APPROVE_GAS_LIMIT_FLOOR,
-    );
-    const gasOptions = await this.prepareGasOptions(undefined, gasLimit);
-    const params: any = {
-      ...gasOptions,
-      nonce: await this.provider.getTransactionCount(wallet.address),
-    };
-
-    // Don't add gasPrice when using EIP-1559 parameters
-    return contract.approve(spender, amount, params);
   }
 
   /**

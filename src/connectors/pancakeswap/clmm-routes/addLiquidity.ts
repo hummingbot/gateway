@@ -7,6 +7,7 @@ import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { TransactionStatus } from '../../../schemas/chain-schema';
 import { AddLiquidityResponseType } from '../../../schemas/clmm-schema';
 import { httpErrors } from '../../../services/error-handler';
+import { positionManagerCall } from '../../clmm-v3-utils';
 import { Pancakeswap } from '../pancakeswap';
 import { PancakeswapConfig } from '../pancakeswap.config';
 import {
@@ -33,10 +34,6 @@ export async function addLiquidity(
 
   const pancakeswap = await Pancakeswap.getInstance(network);
   const ethereum = await Ethereum.getInstance(network);
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) {
-    throw httpErrors.badRequest('Wallet not found');
-  }
 
   const positionManagerAddress = getPancakeswapV3NftManagerAddress(network);
   const positionManager = new Contract(positionManagerAddress, POSITION_MANAGER_ABI, ethereum.provider);
@@ -91,10 +88,10 @@ export async function addLiquidity(
 
   // Check allowances
   if (!token0Amount.equalTo(0) && token0.symbol !== 'WETH') {
-    const token0Contract = ethereum.getContract(token0.address, wallet);
-    const allowance0 = await ethereum.getERC20Allowance(
+    const token0Contract = ethereum.getContract(token0.address, ethereum.provider);
+    const allowance0 = await ethereum.getERC20AllowanceByAddress(
       token0Contract,
-      wallet,
+      walletAddress,
       positionManagerAddress,
       token0.decimals,
     );
@@ -109,10 +106,10 @@ export async function addLiquidity(
   }
 
   if (!token1Amount.equalTo(0) && token1.symbol !== 'WETH') {
-    const token1Contract = ethereum.getContract(token1.address, wallet);
-    const allowance1 = await ethereum.getERC20Allowance(
+    const token1Contract = ethereum.getContract(token1.address, ethereum.provider);
+    const allowance1 = await ethereum.getERC20AllowanceByAddress(
       token1Contract,
-      wallet,
+      walletAddress,
       positionManagerAddress,
       token1.decimals,
     );
@@ -126,31 +123,16 @@ export async function addLiquidity(
     }
   }
 
-  const positionManagerWithSigner = new Contract(
-    positionManagerAddress,
-    [
-      {
-        inputs: [{ internalType: 'bytes[]', name: 'data', type: 'bytes[]' }],
-        name: 'multicall',
-        outputs: [{ internalType: 'bytes[]', name: 'results', type: 'bytes[]' }],
-        stateMutability: 'payable',
-        type: 'function',
-      },
-    ],
-    wallet,
+  const tx = await ethereum.sendTransactionForWallet(
+    walletAddress,
+    positionManagerCall(
+      positionManagerAddress,
+      calldata,
+      value,
+      CLMM_ADD_LIQUIDITY_GAS_LIMIT,
+      `add liquidity to position ${positionAddress}`,
+    ),
   );
-
-  const txValue = BigNumber.from(value.toString());
-  const gasLimit = await ethereum.gasLimitWithMargin(
-    positionManagerWithSigner,
-    'multicall',
-    [[calldata]],
-    { value: txValue },
-    CLMM_ADD_LIQUIDITY_GAS_LIMIT,
-  );
-  const txParams = await ethereum.prepareGasOptions(undefined, gasLimit);
-  txParams.value = txValue;
-  const tx = await positionManagerWithSigner.multicall([calldata], txParams);
   const outcome = await ethereum.handleTransactionConfirmation(tx);
   if (!outcome.confirmed) {
     // Still pending — the mint amounts below were computed before sending and have not moved.

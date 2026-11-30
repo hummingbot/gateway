@@ -53,8 +53,7 @@ const primeMocks = (receipt: any) => {
     provider: {},
     getWallet: jest.fn().mockResolvedValue({ address: mockWallet }),
     prepareGasOptions: jest.fn().mockResolvedValue({}),
-    gasLimitWithMargin: jest.fn().mockResolvedValue(500000),
-    txGasLimitWithMargin: jest.fn().mockResolvedValue(500000),
+    sendTransactionForWallet: jest.fn().mockResolvedValue({ hash: txHash, nonce: 1 }),
     handleTransactionExecution: jest.fn().mockResolvedValue(receipt),
   };
   ethereum.handleTransactionConfirmation = RealEthereum.prototype.handleTransactionConfirmation.bind(ethereum);

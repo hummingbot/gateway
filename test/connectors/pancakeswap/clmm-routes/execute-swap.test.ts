@@ -8,6 +8,7 @@ import {
   resolveCounterToken,
 } from '../../../../src/connectors/pancakeswap/clmm-routes/quoteSwap';
 import { Pancakeswap } from '../../../../src/connectors/pancakeswap/pancakeswap';
+import { ISwapRouter02ABI } from '../../../../src/connectors/pancakeswap/pancakeswap.contracts';
 
 jest.mock('../../../../src/chains/ethereum/ethereum');
 jest.mock('../../../../src/connectors/pancakeswap/pancakeswap');
@@ -31,7 +32,7 @@ const USDT = new Token(56, '0x55d398326f99059fF775485246999027B3197955', 18, 'US
 const RAW_IN = utils.parseUnits('0.00127146709074549', 18).toString();
 const RAW_OUT = '999429662315995114';
 
-let router: { exactInputSingle: jest.Mock; exactOutputSingle: jest.Mock };
+let ethereum: any;
 const receiptLogs: { address: string; topics: string[]; data: string }[] = [];
 
 /**
@@ -70,14 +71,7 @@ const primeMocks = () => {
     },
   });
 
-  router = {
-    exactInputSingle: jest.fn().mockResolvedValue({ hash: TX_HASH }),
-    exactOutputSingle: jest.fn().mockResolvedValue({ hash: TX_HASH }),
-  };
-  const { Contract } = require('ethers');
-  (Contract as jest.Mock).mockImplementation(() => router);
-
-  (Ethereum.getInstance as jest.Mock).mockResolvedValue({
+  ethereum = {
     init: jest.fn().mockResolvedValue(undefined),
     provider: {},
     isHardwareWallet: jest.fn().mockResolvedValue(false),
@@ -86,15 +80,22 @@ const primeMocks = () => {
       allowance: jest.fn().mockResolvedValue(utils.parseUnits('1000', 18)),
     })),
     prepareGasOptions: jest.fn().mockResolvedValue({}),
-    gasLimitWithMargin: jest.fn().mockResolvedValue(500000),
-    txGasLimitWithMargin: jest.fn().mockResolvedValue(500000),
+    sendTransactionForWallet: jest.fn().mockResolvedValue({ hash: TX_HASH, nonce: 1 }),
     handleTransactionConfirmation: jest.fn().mockResolvedValue({
       confirmed: true,
       signature: TX_HASH,
       fee: 0.00001,
       receipt: { gasUsed: BigNumber.from(120000), logs: receiptLogs },
     }),
-  });
+  };
+  (Ethereum.getInstance as jest.Mock).mockResolvedValue(ethereum);
+};
+
+/** The router call the route handed to sendTransactionForWallet, decoded. */
+const sentSwap = () => {
+  const [, call] = ethereum.sendTransactionForWallet.mock.calls[0];
+  const decoded = new utils.Interface(ISwapRouter02ABI).parseTransaction({ data: call.data });
+  return { method: decoded.name, params: decoded.args[0] };
 };
 
 describe('pancakeswap clmm execute-swap', () => {
@@ -108,20 +109,25 @@ describe('pancakeswap clmm execute-swap', () => {
     const result = await executeClmmSwap('bsc', WALLET, POOL, 'WBNB', 'SELL', 0.00127146709074549, 0.5);
 
     expect(result.signature).toBe(TX_HASH);
-    const [params] = router.exactInputSingle.mock.calls[0];
-    expect(params.amountIn).toBe(RAW_IN);
-    expect(params.amountOutMinimum).toBe('994432514004415138');
-    expect(params.sqrtPriceLimitX96).toBe('0');
+    const { method, params } = sentSwap();
+    expect(method).toBe('exactInputSingle');
+    expect(params.amountIn.toString()).toBe(RAW_IN);
+    expect(params.amountOutMinimum.toString()).toBe('994432514004415138');
+    expect(params.sqrtPriceLimitX96.toString()).toBe('0');
   });
 
   it('sends a BUY with no price limit', async () => {
     const result = await executeClmmSwap('bsc', WALLET, POOL, 'USDT', 'BUY', 0.9994296623159951, 0.5);
 
     expect(result.signature).toBe(TX_HASH);
-    const [params] = router.exactOutputSingle.mock.calls[0];
-    expect(params.amountOut).toBe(RAW_OUT);
-    expect(params.amountInMaximum).toBe('1277824426529221');
-    expect(params.sqrtPriceLimitX96).toBe('0');
+    const { method, params } = sentSwap();
+    expect(method).toBe('exactOutputSingle');
+    // PancakeSwap's router struct carries a deadline; the BUY path used to leave it out,
+    // so the call could not be encoded at all.
+    expect(params.deadline.toNumber()).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    expect(params.amountOut.toString()).toBe(RAW_OUT);
+    expect(params.amountInMaximum.toString()).toBe('1277824426529221');
+    expect(params.sqrtPriceLimitX96.toString()).toBe('0');
   });
 
   // #755: the reply carried the quote's estimate rather than what the swap moved, so any gap

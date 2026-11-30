@@ -1,6 +1,7 @@
 import { Contract } from '@ethersproject/contracts';
 import { BigNumber, BigNumberish, providers, utils } from 'ethers';
 
+import type { EvmCall } from '../chains/ethereum/ethereum';
 import { BinLiquidity } from '../schemas/clmm-schema';
 
 /**
@@ -240,3 +241,25 @@ export function readV3SwapAmounts(
     amountOut: Number(utils.formatUnits(rawOut.mul(-1), outputDecimals)),
   };
 }
+
+const POSITION_MANAGER_MULTICALL = new utils.Interface([
+  'function multicall(bytes[] data) payable returns (bytes[] results)',
+]);
+
+/**
+ * The position-manager call for SDK-built calldata (`NonfungiblePositionManager.*CallParameters`),
+ * wrapped in `multicall` as the Uniswap and PancakeSwap V3 position managers take it.
+ */
+export const positionManagerCall = (
+  positionManagerAddress: string,
+  calldata: string,
+  value: string | number | { toString(): string },
+  gasLimit: number,
+  description: string,
+): EvmCall => ({
+  to: positionManagerAddress,
+  data: POSITION_MANAGER_MULTICALL.encodeFunctionData('multicall', [[calldata]]),
+  value: value.toString(),
+  gasLimit,
+  description,
+});

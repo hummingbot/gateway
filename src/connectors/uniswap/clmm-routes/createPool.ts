@@ -87,11 +87,6 @@ export async function createPool(
 
   const ethereum = await Ethereum.getInstance(network);
 
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) {
-    throw httpErrors.badRequest('Wallet not found');
-  }
-
   const baseTokenInfo = await resolveToken(ethereum, baseToken);
   const quoteTokenInfo = await resolveToken(ethereum, quoteToken);
 
@@ -169,21 +164,17 @@ export async function createPool(
   // pool through the factory (if needed) and initializes it at sqrtPriceX96 (if needed) — preferred over
   // the two-tx Factory.createPool + Pool.initialize path. It is available on every V3 NFT manager.
   const nftManagerAddress = getUniswapV3NftManagerAddress(network);
-  const nftManager = new Contract(nftManagerAddress, INftManagerCreatePoolABI, wallet);
+  const nftManager = new Contract(nftManagerAddress, INftManagerCreatePoolABI, ethereum.provider);
 
   // Deploying the pool is mostly code deposit, which a storage-repricing fork makes many times
   // dearer: the estimate sets the limit, the fixed figure is only a floor.
   const args = [token0.address, token1.address, fee, sqrtPriceX96Str];
-  const gasLimit = await ethereum.gasLimitWithMargin(
-    nftManager,
-    'createAndInitializePoolIfNecessary',
-    args,
-    {},
-    CLMM_CREATE_POOL_GAS_LIMIT,
-  );
-  const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
-
-  const tx = await nftManager.createAndInitializePoolIfNecessary(...args, gasOptions);
+  const tx = await ethereum.sendTransactionForWallet(walletAddress, {
+    to: nftManager.address,
+    data: nftManager.interface.encodeFunctionData('createAndInitializePoolIfNecessary', args),
+    gasLimit: CLMM_CREATE_POOL_GAS_LIMIT,
+    description: `createAndInitializePoolIfNecessary via ${nftManager.address}`,
+  });
 
   logger.info(`Creating Uniswap V3 pool via tx ${tx.hash}`);
 

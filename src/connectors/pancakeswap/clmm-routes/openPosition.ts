@@ -1,4 +1,3 @@
-import { Contract } from '@ethersproject/contracts';
 import { CurrencyAmount, Percent } from '@pancakeswap/sdk';
 import { NonfungiblePositionManager, MintOptions, nearestUsableTick } from '@pancakeswap/v3-sdk';
 import { BigNumber, utils } from 'ethers';
@@ -10,6 +9,7 @@ import { OpenPositionResponseType } from '../../../schemas/clmm-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
 import { sanitizeErrorMessage } from '../../../services/sanitize';
+import { positionManagerCall } from '../../clmm-v3-utils';
 import { Pancakeswap } from '../pancakeswap';
 import { PancakeswapConfig } from '../pancakeswap.config';
 import { getPancakeswapV3NftManagerAddress } from '../pancakeswap.contracts';
@@ -48,12 +48,6 @@ export async function openPosition(
 
   if (!baseTokenObj || !quoteTokenObj) {
     throw httpErrors.badRequest('Token information not found for pool');
-  }
-
-  // Get the wallet
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) {
-    throw httpErrors.badRequest('Wallet not found');
   }
 
   // Get the V3 pool
@@ -157,10 +151,10 @@ export async function openPosition(
 
   // Check token0 allowance if needed (including WETH)
   if (!token0Amount.equalTo(0)) {
-    const token0Contract = ethereum.getContract(token0.address, wallet);
-    const allowance0 = await ethereum.getERC20Allowance(
+    const token0Contract = ethereum.getContract(token0.address, ethereum.provider);
+    const allowance0 = await ethereum.getERC20AllowanceByAddress(
       token0Contract,
-      wallet,
+      walletAddress,
       positionManagerAddress,
       token0.decimals,
     );
@@ -179,10 +173,10 @@ export async function openPosition(
 
   // Check token1 allowance if needed (including WETH)
   if (!token1Amount.equalTo(0)) {
-    const token1Contract = ethereum.getContract(token1.address, wallet);
-    const allowance1 = await ethereum.getERC20Allowance(
+    const token1Contract = ethereum.getContract(token1.address, ethereum.provider);
+    const allowance1 = await ethereum.getERC20AllowanceByAddress(
       token1Contract,
-      wallet,
+      walletAddress,
       positionManagerAddress,
       token1.decimals,
     );
@@ -199,21 +193,6 @@ export async function openPosition(
     }
   }
 
-  // Create position manager contract with proper multicall interface
-  const positionManager = new Contract(
-    positionManagerAddress,
-    [
-      {
-        inputs: [{ internalType: 'bytes[]', name: 'data', type: 'bytes[]' }],
-        name: 'multicall',
-        outputs: [{ internalType: 'bytes[]', name: 'results', type: 'bytes[]' }],
-        stateMutability: 'payable',
-        type: 'function',
-      },
-    ],
-    wallet,
-  );
-
   // Create the position
   logger.info('Sending transaction to create position...');
   logger.info(`Calldata length: ${calldata.length}`);
@@ -221,17 +200,10 @@ export async function openPosition(
 
   let tx;
   try {
-    const txValue = BigNumber.from(value.toString());
-    const gasLimit = await ethereum.gasLimitWithMargin(
-      positionManager,
-      'multicall',
-      [[calldata]],
-      { value: txValue },
-      CLMM_OPEN_POSITION_GAS_LIMIT,
+    tx = await ethereum.sendTransactionForWallet(
+      walletAddress,
+      positionManagerCall(positionManagerAddress, calldata, value, CLMM_OPEN_POSITION_GAS_LIMIT, `open a position`),
     );
-    const txParams = await ethereum.prepareGasOptions(undefined, gasLimit);
-    txParams.value = txValue;
-    tx = await positionManager.multicall([calldata], txParams);
   } catch (txError: any) {
     logger.error('Transaction failed:', txError);
     throw txError;

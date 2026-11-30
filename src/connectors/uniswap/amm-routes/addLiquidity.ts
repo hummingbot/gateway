@@ -88,14 +88,8 @@ async function addLiquidityInternal(
   // Get Ethereum instance
   const ethereum = await Ethereum.getInstance(networkToUse);
 
-  // Get wallet
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) {
-    throw new Error('Wallet not found');
-  }
-
   // Get the router contract with signer
-  const router = new Contract(quote.routerAddress, IUniswapV2Router02ABI.abi, wallet);
+  const router = new Contract(quote.routerAddress, IUniswapV2Router02ABI.abi, ethereum.provider);
 
   // Calculate slippage-adjusted amounts
   const slippageTolerance = new Percent(Math.floor(slippagePct * 100), 10000);
@@ -118,10 +112,10 @@ async function addLiquidityInternal(
   // Check if one of the tokens is WETH
   if (quote.baseTokenObj.symbol === 'WETH') {
     // Check allowance for quote token
-    const tokenContract = ethereum.getContract(quote.quoteTokenObj.address, wallet);
-    const allowance = await ethereum.getERC20Allowance(
+    const tokenContract = ethereum.getContract(quote.quoteTokenObj.address, ethereum.provider);
+    const allowance = await ethereum.getERC20AllowanceByAddress(
       tokenContract,
-      wallet,
+      walletAddress,
       quote.routerAddress,
       quote.quoteTokenObj.decimals,
     );
@@ -151,21 +145,19 @@ async function addLiquidityInternal(
       deadline,
     ];
     const value = quote.rawBaseTokenAmount;
-    const gasLimit = await ethereum.gasLimitWithMargin(
-      router,
-      'addLiquidityETH',
-      args,
-      { value },
-      AMM_ADD_LIQUIDITY_GAS_LIMIT,
-    );
-    const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
-    tx = await router.addLiquidityETH(...args, { ...gasOptions, value });
+    tx = await ethereum.sendTransactionForWallet(walletAddress, {
+      to: router.address,
+      data: router.interface.encodeFunctionData('addLiquidityETH', args),
+      value: value,
+      gasLimit: AMM_ADD_LIQUIDITY_GAS_LIMIT,
+      description: `addLiquidityETH via ${router.address}`,
+    });
   } else if (quote.quoteTokenObj.symbol === 'WETH') {
     // Check allowance for base token
-    const tokenContract = ethereum.getContract(quote.baseTokenObj.address, wallet);
-    const allowance = await ethereum.getERC20Allowance(
+    const tokenContract = ethereum.getContract(quote.baseTokenObj.address, ethereum.provider);
+    const allowance = await ethereum.getERC20AllowanceByAddress(
       tokenContract,
-      wallet,
+      walletAddress,
       quote.routerAddress,
       quote.baseTokenObj.decimals,
     );
@@ -195,29 +187,27 @@ async function addLiquidityInternal(
       deadline,
     ];
     const value = quote.rawQuoteTokenAmount;
-    const gasLimit = await ethereum.gasLimitWithMargin(
-      router,
-      'addLiquidityETH',
-      args,
-      { value },
-      AMM_ADD_LIQUIDITY_GAS_LIMIT,
-    );
-    const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
-    tx = await router.addLiquidityETH(...args, { ...gasOptions, value });
+    tx = await ethereum.sendTransactionForWallet(walletAddress, {
+      to: router.address,
+      data: router.interface.encodeFunctionData('addLiquidityETH', args),
+      value: value,
+      gasLimit: AMM_ADD_LIQUIDITY_GAS_LIMIT,
+      description: `addLiquidityETH via ${router.address}`,
+    });
   } else {
     // Both tokens are ERC20 - check allowances for both
-    const baseTokenContract = ethereum.getContract(quote.baseTokenObj.address, wallet);
-    const baseAllowance = await ethereum.getERC20Allowance(
+    const baseTokenContract = ethereum.getContract(quote.baseTokenObj.address, ethereum.provider);
+    const baseAllowance = await ethereum.getERC20AllowanceByAddress(
       baseTokenContract,
-      wallet,
+      walletAddress,
       quote.routerAddress,
       quote.baseTokenObj.decimals,
     );
 
-    const quoteTokenContract = ethereum.getContract(quote.quoteTokenObj.address, wallet);
-    const quoteAllowance = await ethereum.getERC20Allowance(
+    const quoteTokenContract = ethereum.getContract(quote.quoteTokenObj.address, ethereum.provider);
+    const quoteAllowance = await ethereum.getERC20AllowanceByAddress(
       quoteTokenContract,
-      wallet,
+      walletAddress,
       quote.routerAddress,
       quote.quoteTokenObj.decimals,
     );
@@ -262,9 +252,12 @@ async function addLiquidityInternal(
       walletAddress,
       deadline,
     ];
-    const gasLimit = await ethereum.gasLimitWithMargin(router, 'addLiquidity', args, {}, AMM_ADD_LIQUIDITY_GAS_LIMIT);
-    const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
-    tx = await router.addLiquidity(...args, gasOptions);
+    tx = await ethereum.sendTransactionForWallet(walletAddress, {
+      to: router.address,
+      data: router.interface.encodeFunctionData('addLiquidity', args),
+      gasLimit: AMM_ADD_LIQUIDITY_GAS_LIMIT,
+      description: `addLiquidity via ${router.address}`,
+    });
   }
 
   // Wait for transaction confirmation

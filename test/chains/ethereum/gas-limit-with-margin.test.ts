@@ -11,18 +11,21 @@ jest.mock('../../../src/services/logger', () => ({
 // with the fee paid (#629). The limit is now the node's estimate plus a margin, floored at
 // the route's fixed figure, and a call the node cannot estimate is refused before any fee is
 // paid; the method is unit-tested here against a stub contract.
+const TX = {
+  from: '0x000000000000000000000000000000000000dEaD',
+  to: '0xC36442b4a4522E871399CD717aBDD847Ab11FE88',
+  data: '0xac9650d8',
+};
 const gasLimit = (estimate: () => Promise<BigNumber>, floor = 400000, marginPct?: number) =>
-  (Ethereum.prototype as any).gasLimitWithMargin.call(
-    {},
-    { estimateGas: { multicall: jest.fn(estimate) } },
+  (Ethereum.prototype as any).txGasLimitWithMargin.call(
+    { provider: { estimateGas: jest.fn(estimate) } },
     'multicall',
-    [['0xdeadbeef']],
-    { value: BigNumber.from(0) },
+    TX,
     floor,
     marginPct,
   );
 
-describe('Ethereum.gasLimitWithMargin', () => {
+describe('Ethereum.txGasLimitWithMargin', () => {
   it('adds the margin to an estimate above the floor', async () => {
     await expect(gasLimit(async () => BigNumber.from(600000))).resolves.toBe(750000);
     await expect(gasLimit(async () => BigNumber.from(600000), 400000, 10)).resolves.toBe(660000);
@@ -115,19 +118,6 @@ describe('Ethereum.gasLimitWithMargin', () => {
     ).rejects.toBe(throttled);
   });
 
-  it('passes the arguments and overrides to the estimate', async () => {
-    const estimateGas = { multicall: jest.fn().mockResolvedValue(BigNumber.from(500000)) };
-    await (Ethereum.prototype as any).gasLimitWithMargin.call(
-      {},
-      { estimateGas },
-      'multicall',
-      [['0xdeadbeef']],
-      { value: BigNumber.from(7) },
-      400000,
-    );
-    expect(estimateGas.multicall).toHaveBeenCalledWith(['0xdeadbeef'], { value: BigNumber.from(7) });
-  });
-
   it('refuses a custom-error revert as a 400 naming the selector, with the data for the caller', async () => {
     // Shape ethers v5 gave for a Universal Router TransactionDeadlinePassed() on a live mainnet
     // node: no reason string beyond "execution reverted", the selector two levels down.
@@ -161,7 +151,7 @@ describe('Ethereum.gasLimitWithMargin', () => {
 // Ledger-signed calls, SDK multicalls and router calldata are estimated as raw transactions.
 // A first approval writes a new allowance slot, which costs ~138k gas under EIP-8037 storage
 // pricing: a fixed 100k limit reverts out of gas with the fee paid.
-describe('Ethereum.txGasLimitWithMargin', () => {
+describe('Ethereum.txGasLimitWithMargin, raw transactions', () => {
   const tx = {
     from: '0x000000000000000000000000000000000000dEaD',
     to: '0x000000000022D473030F116dDEE9F6B43aC78BA3',

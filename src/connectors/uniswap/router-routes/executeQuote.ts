@@ -1,7 +1,6 @@
 import { BigNumber, utils, ethers } from 'ethers';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
-import { EthereumLedger } from '../../../chains/ethereum/ethereum-ledger';
 import { MAX_UINT48 } from '../../../chains/ethereum/routes/approve';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
@@ -116,87 +115,15 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   let txHash: string | undefined;
 
   try {
-    if (isHardwareWallet) {
-      // Hardware wallet flow
-      logger.info('Hardware wallet detected. Building swap transaction for Ledger signing.');
-
-      const ledger = new EthereumLedger();
-      const nonce = await ethereum.provider.getTransactionCount(walletAddress, 'latest');
-
-      const gasLimit = await ethereum.txGasLimitWithMargin(
-        'swap',
-        {
-          from: walletAddress,
-          to: quote.methodParameters.to,
-          data: quote.methodParameters.calldata,
-          value: quote.methodParameters.value,
-        },
-        UNIVERSAL_ROUTER_SWAP_GAS_LIMIT,
-      );
-      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
-
-      // Build unsigned transaction with gas parameters
-      const unsignedTx = {
-        to: quote.methodParameters.to,
-        data: quote.methodParameters.calldata,
-        value: quote.methodParameters.value,
-        nonce: nonce,
-        chainId: ethereum.chainId,
-        ...gasOptions, // Include gas parameters from prepareGasOptions (includes gasLimit)
-      };
-
-      // Sign with Ledger
-      const signedTx = await ledger.signTransaction(walletAddress, unsignedTx as any);
-
-      // Send the signed transaction
-      const txResponse = await ethereum.provider.sendTransaction(signedTx);
-      txHash = txResponse.hash;
-      logger.info(`Transaction sent: ${txHash}`);
-
-      // Wait for confirmation with timeout
-      txReceipt = await ethereum.handleTransactionExecution(txResponse);
-    } else {
-      // Regular wallet flow
-      let wallet;
-      try {
-        wallet = await ethereum.getWallet(walletAddress);
-      } catch (err) {
-        logger.error(`Failed to load wallet: ${err.message}`);
-        throw httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);
-      }
-
-      const gasLimit = await ethereum.txGasLimitWithMargin(
-        'swap',
-        {
-          from: walletAddress,
-          to: quote.methodParameters.to,
-          data: quote.methodParameters.calldata,
-          value: quote.methodParameters.value,
-        },
-        UNIVERSAL_ROUTER_SWAP_GAS_LIMIT,
-      );
-      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
-      logger.info(`Using gas limit: ${gasOptions.gasLimit?.toString() || gasLimit}`);
-
-      // Build transaction parameters with gas options
-      const txData = {
-        to: quote.methodParameters.to,
-        data: quote.methodParameters.calldata,
-        value: quote.methodParameters.value,
-        nonce: await ethereum.provider.getTransactionCount(walletAddress, 'latest'),
-        ...gasOptions, // Include gas parameters from prepareGasOptions (includes gasLimit)
-      };
-
-      logger.info(`Using gas options: ${JSON.stringify({ ...gasOptions, gasLimit: gasLimit.toString() })}`);
-
-      // Send transaction directly without relying on ethers' automatic gas estimation
-      const txResponse = await wallet.sendTransaction(txData);
-      txHash = txResponse.hash;
-      logger.info(`Transaction sent: ${txHash}`);
-
-      // Wait for transaction confirmation with timeout
-      txReceipt = await ethereum.handleTransactionExecution(txResponse);
-    }
+    const txResponse = await ethereum.sendTransactionForWallet(walletAddress, {
+      to: quote.methodParameters.to,
+      data: quote.methodParameters.calldata,
+      value: quote.methodParameters.value,
+      gasLimit: UNIVERSAL_ROUTER_SWAP_GAS_LIMIT,
+      description: `Universal Router swap of ${inputToken.symbol}`,
+    });
+    txHash = txResponse.hash;
+    txReceipt = await ethereum.handleTransactionExecution(txResponse);
 
     // Log transaction info if available
     if (txReceipt) {

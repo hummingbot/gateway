@@ -1,7 +1,6 @@
-import { BigNumber, Contract, utils } from 'ethers';
+import { BigNumber, utils } from 'ethers';
 
 import { Ethereum, EthereumTransactionOutcome } from '../../../chains/ethereum/ethereum';
-import { EthereumLedger } from '../../../chains/ethereum/ethereum-ledger';
 import { TransactionStatus } from '../../../schemas/chain-schema';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
@@ -49,7 +48,6 @@ export async function executeClmmSwap(
   );
 
   // Check if this is a hardware wallet
-  const isHardwareWallet = await ethereum.isHardwareWallet(walletAddress);
 
   // Get SwapRouter02 contract address
   const routerAddress = getPancakeswapV3SwapRouter02Address(network);
@@ -116,166 +114,64 @@ export async function executeClmmSwap(
   let outcome: EthereumTransactionOutcome;
 
   try {
-    if (isHardwareWallet) {
-      // Hardware wallet flow
-      logger.info(`Hardware wallet detected for ${walletAddress}. Building swap transaction for Ledger signing.`);
+    // Build the swap transaction data
+    const iface = new utils.Interface(ISwapRouter02ABI);
+    // PancakeSwap's V3 SwapRouter takes a deadline in the swap struct (Uniswap's SwapRouter02
+    // does not); without it the call cannot be encoded.
+    const deadline = Math.floor(Date.now() / 1000) + 300;
+    let data;
 
-      const ledger = new EthereumLedger();
-      const nonce = await ethereum.provider.getTransactionCount(walletAddress, 'latest');
+    if (side === 'SELL') {
+      // exactInputSingle - we know the exact input amount
+      swapParams.amountIn = quote.rawAmountIn;
+      swapParams.amountOutMinimum = quote.rawMinAmountOut;
 
-      // Build the swap transaction data
-      const iface = new utils.Interface(ISwapRouter02ABI);
-      let data;
+      logger.info(`ExactInputSingle params:`);
+      logger.info(`  amountIn: ${swapParams.amountIn}`);
+      logger.info(`  amountOutMinimum: ${swapParams.amountOutMinimum}`);
 
-      if (side === 'SELL') {
-        // exactInputSingle - we know the exact input amount
-        swapParams.amountIn = quote.rawAmountIn;
-        swapParams.amountOutMinimum = quote.rawMinAmountOut;
-
-        logger.info(`ExactInputSingle params:`);
-        logger.info(`  amountIn: ${swapParams.amountIn}`);
-        logger.info(`  amountOutMinimum: ${swapParams.amountOutMinimum}`);
-
-        const exactInputParams = {
-          tokenIn: swapParams.tokenIn,
-          tokenOut: swapParams.tokenOut,
-          fee: swapParams.fee,
-          recipient: swapParams.recipient,
-          amountIn: swapParams.amountIn,
-          amountOutMinimum: swapParams.amountOutMinimum,
-          sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
-        };
-
-        data = iface.encodeFunctionData('exactInputSingle', [exactInputParams]);
-      } else {
-        // exactOutputSingle - we know the exact output amount
-        swapParams.amountOut = quote.rawAmountOut;
-        swapParams.amountInMaximum = quote.rawMaxAmountIn;
-
-        logger.info(`ExactOutputSingle params:`);
-        logger.info(`  amountOut: ${swapParams.amountOut}`);
-        logger.info(`  amountInMaximum: ${swapParams.amountInMaximum}`);
-
-        const exactOutputParams = {
-          tokenIn: swapParams.tokenIn,
-          tokenOut: swapParams.tokenOut,
-          fee: swapParams.fee,
-          recipient: swapParams.recipient,
-          amountOut: swapParams.amountOut,
-          amountInMaximum: swapParams.amountInMaximum,
-          sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
-        };
-
-        data = iface.encodeFunctionData('exactOutputSingle', [exactOutputParams]);
-      }
-
-      const gasLimit = await ethereum.txGasLimitWithMargin(
-        'swap',
-        { from: walletAddress, to: routerAddress, data },
-        CLMM_SWAP_GAS_LIMIT,
-      );
-      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
-
-      // Build unsigned transaction with gas parameters
-      const unsignedTx = {
-        to: routerAddress,
-        data: data,
-        nonce: nonce,
-        chainId: ethereum.chainId,
-        ...gasOptions, // Include gas parameters from prepareGasOptions
+      const exactInputParams = {
+        tokenIn: swapParams.tokenIn,
+        tokenOut: swapParams.tokenOut,
+        fee: swapParams.fee,
+        recipient: swapParams.recipient,
+        deadline,
+        amountIn: swapParams.amountIn,
+        amountOutMinimum: swapParams.amountOutMinimum,
+        sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
       };
 
-      // Sign with Ledger
-      const signedTx = await ledger.signTransaction(walletAddress, unsignedTx as any);
-
-      // Send the signed transaction
-      const txResponse = await ethereum.provider.sendTransaction(signedTx);
-
-      logger.info(`Transaction sent: ${txResponse.hash}`);
-
-      // Wait for confirmation with timeout
-      outcome = await ethereum.handleTransactionConfirmation(txResponse);
+      data = iface.encodeFunctionData('exactInputSingle', [exactInputParams]);
     } else {
-      // Regular wallet flow
-      let wallet;
-      try {
-        wallet = await ethereum.getWallet(walletAddress);
-      } catch (err) {
-        logger.error(`Failed to load wallet: ${err.message}`);
-        throw httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);
-      }
+      // exactOutputSingle - we know the exact output amount
+      swapParams.amountOut = quote.rawAmountOut;
+      swapParams.amountInMaximum = quote.rawMaxAmountIn;
 
-      const routerContract = new Contract(routerAddress, ISwapRouter02ABI, wallet);
+      logger.info(`ExactOutputSingle params:`);
+      logger.info(`  amountOut: ${swapParams.amountOut}`);
+      logger.info(`  amountInMaximum: ${swapParams.amountInMaximum}`);
 
-      let tx;
-      if (side === 'SELL') {
-        // exactInputSingle - we know the exact input amount
-        swapParams.amountIn = quote.rawAmountIn;
-        swapParams.amountOutMinimum = quote.rawMinAmountOut;
+      const exactOutputParams = {
+        tokenIn: swapParams.tokenIn,
+        tokenOut: swapParams.tokenOut,
+        fee: swapParams.fee,
+        recipient: swapParams.recipient,
+        deadline,
+        amountOut: swapParams.amountOut,
+        amountInMaximum: swapParams.amountInMaximum,
+        sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
+      };
 
-        logger.info(`ExactInputSingle params:`);
-        logger.info(`  amountIn: ${swapParams.amountIn}`);
-        logger.info(`  amountOutMinimum: ${swapParams.amountOutMinimum}`);
-
-        const exactInputParams = {
-          tokenIn: swapParams.tokenIn,
-          tokenOut: swapParams.tokenOut,
-          fee: swapParams.fee,
-          recipient: swapParams.recipient,
-          deadline: Date.now() + 300,
-          amountIn: swapParams.amountIn,
-          amountOutMinimum: swapParams.amountOutMinimum,
-          sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
-        };
-
-        const gasLimit = await ethereum.gasLimitWithMargin(
-          routerContract,
-          'exactInputSingle',
-          [exactInputParams],
-          {},
-          CLMM_SWAP_GAS_LIMIT,
-        );
-        tx = await routerContract.exactInputSingle(
-          exactInputParams,
-          await ethereum.prepareGasOptions(undefined, gasLimit),
-        );
-      } else {
-        // exactOutputSingle - we know the exact output amount
-        swapParams.amountOut = quote.rawAmountOut;
-        swapParams.amountInMaximum = quote.rawMaxAmountIn;
-
-        logger.info(`ExactOutputSingle params:`);
-        logger.info(`  amountOut: ${swapParams.amountOut}`);
-        logger.info(`  amountInMaximum: ${swapParams.amountInMaximum}`);
-
-        const exactOutputParams = {
-          tokenIn: swapParams.tokenIn,
-          tokenOut: swapParams.tokenOut,
-          fee: swapParams.fee,
-          recipient: swapParams.recipient,
-          amountOut: swapParams.amountOut,
-          amountInMaximum: swapParams.amountInMaximum,
-          sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
-        };
-
-        const gasLimit = await ethereum.gasLimitWithMargin(
-          routerContract,
-          'exactOutputSingle',
-          [exactOutputParams],
-          {},
-          CLMM_SWAP_GAS_LIMIT,
-        );
-        tx = await routerContract.exactOutputSingle(
-          exactOutputParams,
-          await ethereum.prepareGasOptions(undefined, gasLimit),
-        );
-      }
-
-      logger.info(`Transaction sent: ${tx.hash}`);
-
-      // Wait for transaction confirmation
-      outcome = await ethereum.handleTransactionConfirmation(tx);
+      data = iface.encodeFunctionData('exactOutputSingle', [exactOutputParams]);
     }
+
+    const txResponse = await ethereum.sendTransactionForWallet(walletAddress, {
+      to: routerAddress,
+      data,
+      gasLimit: CLMM_SWAP_GAS_LIMIT,
+      description: `swap ${side} on ${routerAddress}`,
+    });
+    outcome = await ethereum.handleTransactionConfirmation(txResponse);
 
     // A revert threw out of the confirmation helper as a 400 TRANSACTION_FAILED. What is left
     // is a transaction that is still pending after the extended poll: report it as PENDING

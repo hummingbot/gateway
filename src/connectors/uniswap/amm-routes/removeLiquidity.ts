@@ -41,10 +41,7 @@ export async function removeLiquidity(
   const quoteTokenObj = await uniswap.getToken(poolInfo.quoteTokenAddress);
   if (!baseTokenObj || !quoteTokenObj) throw httpErrors.badRequest('Token information not found for pool');
 
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) throw httpErrors.badRequest('Wallet not found');
-
-  const pairContract = new Contract(poolAddress, IUniswapV2PairABI.abi, wallet);
+  const pairContract = new Contract(poolAddress, IUniswapV2PairABI.abi, ethereum.provider);
   const lpBalance = await pairContract.balanceOf(walletAddress);
   if (lpBalance.eq(0)) throw httpErrors.badRequest('No liquidity position found for this pool');
 
@@ -65,7 +62,7 @@ export async function removeLiquidity(
   const expectedQuoteTokenAmount = quoteTokenReserve.mul(liquidityToRemove).div(totalSupply);
 
   const routerAddress = getUniswapV2RouterAddress(network);
-  const router = new Contract(routerAddress, IUniswapV2Router02ABI.abi, wallet);
+  const router = new Contract(routerAddress, IUniswapV2Router02ABI.abi, ethereum.provider);
 
   const slippageTolerance = new Percent(Math.floor(slippagePct * 100), 10000);
   const slippageMultiplier = new Percent(1).subtract(slippageTolerance);
@@ -76,7 +73,7 @@ export async function removeLiquidity(
     .mul(slippageMultiplier.numerator.toString())
     .div(slippageMultiplier.denominator.toString());
 
-  await checkLPAllowance(ethereum, wallet, poolAddress, routerAddress, liquidityToRemove);
+  await checkLPAllowance(ethereum, walletAddress, poolAddress, routerAddress, liquidityToRemove);
 
   const deadline = Math.floor(Date.now() / 1000) + 60 * 20; // 20 minutes from now
 
@@ -115,9 +112,12 @@ export async function removeLiquidity(
     ];
   }
 
-  const gasLimit = await ethereum.gasLimitWithMargin(router, method, args, {}, AMM_REMOVE_LIQUIDITY_GAS_LIMIT);
-  const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
-  const tx = await router[method](...args, gasOptions);
+  const tx = await ethereum.sendTransactionForWallet(walletAddress, {
+    to: router.address,
+    data: router.interface.encodeFunctionData(method, args),
+    gasLimit: AMM_REMOVE_LIQUIDITY_GAS_LIMIT,
+    description: `${method} via ${router.address}`,
+  });
 
   const outcome = await ethereum.handleTransactionConfirmation(tx);
   if (!outcome.confirmed) {
