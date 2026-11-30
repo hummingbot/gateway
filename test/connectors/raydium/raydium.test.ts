@@ -477,6 +477,45 @@ describe('Raydium', () => {
     });
   });
 
+  describe('getPositionInfo', () => {
+    // #754: the position account stores fees owed in raw units; position-info passed them on
+    // as-is beside token amounts in token units. Figures from position B43WXj… on SOL/USDC:
+    // 393,110 lamports and 363,263 micro-USDC owed.
+    it('reports fees owed in token units, like the token amounts', async () => {
+      const { PositionInfoLayout, TickUtils, PositionUtils } = jest.requireMock('@raydium-io/raydium-sdk-v2');
+      const BN = require('bn.js');
+      const poolId = new PublicKey('3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv');
+      const raydiumInstance = await Raydium.getInstance('mainnet-beta');
+      jest.spyOn(raydiumInstance, 'getClmmPosition').mockResolvedValue({
+        poolId,
+        tickLower: -10,
+        tickUpper: 10,
+        liquidity: new BN(1),
+        tokenFeesOwedA: new BN(393110),
+        tokenFeesOwedB: new BN(363263),
+      } as any);
+      jest.spyOn(raydiumInstance, 'getClmmPoolfromAPI').mockResolvedValue([
+        {
+          mintA: { address: 'So11111111111111111111111111111111111111112', decimals: 9 },
+          mintB: { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6 },
+          price: 72.67,
+        },
+      ] as any);
+      (TickUtils.getTickPrice as jest.Mock).mockReturnValue({ price: 72 });
+      (PositionUtils.getAmountsFromLiquidity as jest.Mock).mockReturnValue({
+        amountA: { amount: new BN(658419051116) },
+        amountB: { amount: new BN(49271529674) },
+      });
+      (PositionInfoLayout.decode as jest.Mock).mockReturnValue({});
+
+      const info = await raydiumInstance.getPositionInfo('B43WXjY9P1g6qoS8QAnZCH4gNDNhHYywrQw8Y6USRV5a');
+
+      expect(info.baseTokenAmount).toBe(658.419051116);
+      expect(info.baseFeeAmount).toBe(0.00039311);
+      expect(info.quoteFeeAmount).toBe(0.363263);
+    });
+  });
+
   describe('getPositionsForWalletAddress', () => {
     const walletAddress = 'BPgNwGDBiRuaAKuRQLpXC9rCiw5FfJDDdTunDEmtN6VF';
     const positionNft = '7YttLkHDoNj9wyDur5pM1ejNaAvT9X4eqaYcHQqtj2G5';

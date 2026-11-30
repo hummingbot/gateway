@@ -314,8 +314,9 @@ export class Raydium {
         price: Number(poolInfo.price),
         baseTokenAmount: Number(amountA.amount) / 10 ** Number(poolInfo.mintA.decimals),
         quoteTokenAmount: Number(amountB.amount) / 10 ** Number(poolInfo.mintB.decimals),
-        baseFeeAmount: Number(position.tokenFeesOwedA?.toString() || '0'),
-        quoteFeeAmount: Number(position.tokenFeesOwedB?.toString() || '0'),
+        // the position account stores fees owed in raw units, like the amounts above (#754)
+        baseFeeAmount: Number(position.tokenFeesOwedA.toString()) / 10 ** Number(poolInfo.mintA.decimals),
+        quoteFeeAmount: Number(position.tokenFeesOwedB.toString()) / 10 ** Number(poolInfo.mintB.decimals),
         lowerBinId: position.tickLower,
         upperBinId: position.tickUpper,
       };
