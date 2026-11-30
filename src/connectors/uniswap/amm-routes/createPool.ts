@@ -196,18 +196,19 @@ export async function createPool(
       );
     }
 
-    const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_CREATE_POOL_GAS_LIMIT);
-    gasOptions.value = ethRawAmount;
-
-    tx = await router.addLiquidityETH(
-      erc20TokenInfo.address,
-      erc20RawAmount,
-      erc20RawMinAmount,
-      ethRawMinAmount,
-      walletAddress,
-      deadline,
-      gasOptions,
+    // Creating the pair deploys a contract, which a storage-repricing fork makes many times
+    // dearer: the estimate sets the limit, the fixed figure is only a floor.
+    const args = [erc20TokenInfo.address, erc20RawAmount, erc20RawMinAmount, ethRawMinAmount, walletAddress, deadline];
+    const gasLimit = await ethereum.gasLimitWithMargin(
+      router,
+      'addLiquidityETH',
+      args,
+      { value: ethRawAmount },
+      AMM_CREATE_POOL_GAS_LIMIT,
     );
+    const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+
+    tx = await router.addLiquidityETH(...args, { ...gasOptions, value: ethRawAmount });
   } else {
     // Both sides are ERC20 → addLiquidity. Both need an allowance to the router.
     const baseTokenContract = ethereum.getContract(baseTokenInfo.address, wallet);
@@ -240,9 +241,7 @@ export async function createPool(
       );
     }
 
-    const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_CREATE_POOL_GAS_LIMIT);
-
-    tx = await router.addLiquidity(
+    const args = [
       baseTokenInfo.address,
       quoteTokenInfo.address,
       rawBaseAmount,
@@ -251,8 +250,11 @@ export async function createPool(
       rawQuoteMinAmount,
       walletAddress,
       deadline,
-      gasOptions,
-    );
+    ];
+    const gasLimit = await ethereum.gasLimitWithMargin(router, 'addLiquidity', args, {}, AMM_CREATE_POOL_GAS_LIMIT);
+    const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+
+    tx = await router.addLiquidity(...args, gasOptions);
   }
 
   logger.info(`Creating Uniswap V2 pool ${baseTokenInfo.symbol}/${quoteTokenInfo.symbol} via tx ${tx.hash}`);

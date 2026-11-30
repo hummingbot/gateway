@@ -69,6 +69,8 @@ const primeMocks = (receipt: any, uniswapOverrides: Record<string, any> = {}) =>
     getContract: jest.fn().mockReturnValue({}),
     getERC20Allowance: jest.fn().mockResolvedValue({ value: BigNumber.from('1000000000000000000000000') }),
     prepareGasOptions: jest.fn().mockResolvedValue({}),
+    gasLimitWithMargin: jest.fn().mockResolvedValue(500000),
+    txGasLimitWithMargin: jest.fn().mockResolvedValue(500000),
     handleTransactionExecution: jest.fn().mockResolvedValue(receipt),
   };
   ethereum.handleTransactionConfirmation = RealEthereum.prototype.handleTransactionConfirmation.bind(ethereum);

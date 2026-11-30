@@ -83,31 +83,32 @@ export async function removeLiquidity(
   await checkLPAllowance(ethereum, wallet, poolAddress, routerAddress, liquidityToRemove);
 
   const deadline = Math.floor(Date.now() / 1000) + 60 * 20; // 20 minutes from now
-  const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_REMOVE_LIQUIDITY_GAS_LIMIT);
 
-  let tx;
+  let method: 'removeLiquidityETH' | 'removeLiquidity';
+  let args: unknown[];
   if (baseTokenObj.symbol === 'WETH') {
-    tx = await router.removeLiquidityETH(
+    method = 'removeLiquidityETH';
+    args = [
       token0IsBase ? token1 : token0,
       liquidityToRemove,
       token0IsBase ? quoteTokenMinAmount : baseTokenMinAmount,
       token0IsBase ? baseTokenMinAmount : quoteTokenMinAmount,
       walletAddress,
       deadline,
-      gasOptions,
-    );
+    ];
   } else if (quoteTokenObj.symbol === 'WETH') {
-    tx = await router.removeLiquidityETH(
+    method = 'removeLiquidityETH';
+    args = [
       token0IsBase ? token0 : token1,
       liquidityToRemove,
       token0IsBase ? baseTokenMinAmount : quoteTokenMinAmount,
       token0IsBase ? quoteTokenMinAmount : baseTokenMinAmount,
       walletAddress,
       deadline,
-      gasOptions,
-    );
+    ];
   } else {
-    tx = await router.removeLiquidity(
+    method = 'removeLiquidity';
+    args = [
       token0,
       token1,
       liquidityToRemove,
@@ -115,9 +116,12 @@ export async function removeLiquidity(
       token0IsBase ? quoteTokenMinAmount : baseTokenMinAmount,
       walletAddress,
       deadline,
-      gasOptions,
-    );
+    ];
   }
+
+  const gasLimit = await ethereum.gasLimitWithMargin(router, method, args, {}, AMM_REMOVE_LIQUIDITY_GAS_LIMIT);
+  const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+  const tx = await router[method](...args, gasOptions);
 
   const outcome = await ethereum.handleTransactionConfirmation(tx);
   if (!outcome.confirmed) {

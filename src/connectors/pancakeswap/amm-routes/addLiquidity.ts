@@ -137,18 +137,24 @@ async function addLiquidityInternal(
     }
 
     // Add liquidity ETH + Token
-    tx = await router.addLiquidityETH(
+    const args = [
       quote.quoteTokenObj.address,
       quote.rawQuoteTokenAmount,
       quoteTokenMinAmount,
       baseTokenMinAmount,
       walletAddress,
       deadline,
-      {
-        value: quote.rawBaseTokenAmount,
-        gasLimit: 300000,
-      },
+    ];
+    const value = quote.rawBaseTokenAmount;
+    const gasLimit = await ethereum.gasLimitWithMargin(
+      router,
+      'addLiquidityETH',
+      args,
+      { value },
+      AMM_ADD_LIQUIDITY_GAS_LIMIT,
     );
+    const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+    tx = await router.addLiquidityETH(...args, { ...gasOptions, value });
   } else if (quote.quoteTokenObj.symbol === 'WETH') {
     // Check allowance for base token
     const tokenContract = ethereum.getContract(quote.baseTokenObj.address, wallet);
@@ -175,19 +181,24 @@ async function addLiquidityInternal(
     }
 
     // Add liquidity Token + ETH
-    // Convert gasPrice from wei to gwei if provided
-    const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_ADD_LIQUIDITY_GAS_LIMIT);
-    gasOptions.value = quote.rawQuoteTokenAmount;
-
-    tx = await router.addLiquidityETH(
+    const args = [
       quote.baseTokenObj.address,
       quote.rawBaseTokenAmount,
       baseTokenMinAmount,
       quoteTokenMinAmount,
       walletAddress,
       deadline,
-      gasOptions,
+    ];
+    const value = quote.rawQuoteTokenAmount;
+    const gasLimit = await ethereum.gasLimitWithMargin(
+      router,
+      'addLiquidityETH',
+      args,
+      { value },
+      AMM_ADD_LIQUIDITY_GAS_LIMIT,
     );
+    const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+    tx = await router.addLiquidityETH(...args, { ...gasOptions, value });
   } else {
     // Both tokens are ERC20 - check allowances for both
     const baseTokenContract = ethereum.getContract(quote.baseTokenObj.address, wallet);
@@ -236,10 +247,7 @@ async function addLiquidityInternal(
     }
 
     // Add liquidity Token + Token
-    // Convert gasPrice from wei to gwei if provided
-    const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_ADD_LIQUIDITY_GAS_LIMIT);
-
-    tx = await router.addLiquidity(
+    const args = [
       quote.baseTokenObj.address,
       quote.quoteTokenObj.address,
       quote.rawBaseTokenAmount,
@@ -248,8 +256,10 @@ async function addLiquidityInternal(
       quoteTokenMinAmount,
       walletAddress,
       deadline,
-      gasOptions,
-    );
+    ];
+    const gasLimit = await ethereum.gasLimitWithMargin(router, 'addLiquidity', args, {}, AMM_ADD_LIQUIDITY_GAS_LIMIT);
+    const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+    tx = await router.addLiquidity(...args, gasOptions);
   }
 
   // Wait for transaction confirmation

@@ -11,6 +11,9 @@ import { quoteCache } from '../../../services/quote-cache';
 // Permit2 address is constant across all chains
 const PERMIT2_ADDRESS = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 
+// Floor under the estimated gas limit of a Universal Router swap
+const UNIVERSAL_ROUTER_SWAP_GAS_LIMIT = 500000;
+
 async function executeQuote(walletAddress: string, network: string, quoteId: string): Promise<SwapExecuteResponseType> {
   // Retrieve cached quote
   const cached = quoteCache.get(quoteId, 'uniswap');
@@ -120,8 +123,16 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       const ledger = new EthereumLedger();
       const nonce = await ethereum.provider.getTransactionCount(walletAddress, 'latest');
 
-      // Get gas options with increased gas limit for Universal Router V2
-      const gasLimit = 500000; // Increased for Universal Router V2
+      const gasLimit = await ethereum.txGasLimitWithMargin(
+        'swap',
+        {
+          from: walletAddress,
+          to: quote.methodParameters.to,
+          data: quote.methodParameters.calldata,
+          value: quote.methodParameters.value,
+        },
+        UNIVERSAL_ROUTER_SWAP_GAS_LIMIT,
+      );
       const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
 
       // Build unsigned transaction with gas parameters
@@ -154,9 +165,16 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
         throw httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);
       }
 
-      // Get gas options with increased gas limit for Universal Router V2
-      // Uniswap Universal Router V2 swaps typically use between 200k-500k gas
-      const gasLimit = 500000; // Increased for Universal Router V2
+      const gasLimit = await ethereum.txGasLimitWithMargin(
+        'swap',
+        {
+          from: walletAddress,
+          to: quote.methodParameters.to,
+          data: quote.methodParameters.calldata,
+          value: quote.methodParameters.value,
+        },
+        UNIVERSAL_ROUTER_SWAP_GAS_LIMIT,
+      );
       const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
       logger.info(`Using gas limit: ${gasOptions.gasLimit?.toString() || gasLimit}`);
 
@@ -191,8 +209,9 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     // Decode Universal Router error data for better diagnostics
     let errorData = '';
     let errorSelector = '';
-    if (error.error && error.error.data) {
-      errorData = error.error.data;
+    // revertData: a revert found by the gas estimate, before anything was sent
+    if (error.revertData || (error.error && error.error.data)) {
+      errorData = error.revertData ?? error.error.data;
       errorSelector = errorData.substring(0, 10); // First 10 chars (0x + 8 hex chars)
       logger.error(`Error data: ${errorData}`);
       logger.error(`Error selector: ${errorSelector}`);

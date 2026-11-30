@@ -144,8 +144,16 @@ export async function removeLiquidity(
     wallet,
   );
 
-  const txParams = await ethereum.prepareGasOptions(undefined, CLMM_REMOVE_LIQUIDITY_GAS_LIMIT);
-  txParams.value = BigNumber.from(value.toString());
+  const txValue = BigNumber.from(value.toString());
+  const gasLimit = await ethereum.gasLimitWithMargin(
+    positionManagerWithSigner,
+    'multicall',
+    [[calldata]],
+    { value: txValue },
+    CLMM_REMOVE_LIQUIDITY_GAS_LIMIT,
+  );
+  const txParams = await ethereum.prepareGasOptions(undefined, gasLimit);
+  txParams.value = txValue;
   const tx = await positionManagerWithSigner.multicall([calldata], txParams);
   const outcome = await ethereum.handleTransactionConfirmation(tx);
   if (!outcome.confirmed) {

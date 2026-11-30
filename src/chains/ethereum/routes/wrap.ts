@@ -90,8 +90,12 @@ export async function wrapEthereum(fastify: FastifyInstance, network: string, ad
       const iface = new utils.Interface(WETH9ABI);
       const data = iface.encodeFunctionData('deposit');
 
-      // Get gas options using estimateGasPrice
-      const gasOptions = await ethereum.prepareGasOptions(undefined, WRAP_GAS_LIMIT);
+      const gasLimit = await ethereum.txGasLimitWithMargin(
+        'deposit',
+        { from: address, to: wrappedInfo.address, data, value: amountInWei },
+        WRAP_GAS_LIMIT,
+      );
+      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
 
       // Build unsigned transaction with gas parameters
       const unsignedTx = {
@@ -124,8 +128,14 @@ export async function wrapEthereum(fastify: FastifyInstance, network: string, ad
       // Create wrapped token contract instance
       const wrappedContract = new ethers.Contract(wrappedInfo.address, WETH9ABI, wallet);
 
-      // Prepare gas options for wrap transaction
-      const gasOptions = await ethereum.prepareGasOptions(undefined, WRAP_GAS_LIMIT);
+      const gasLimit = await ethereum.gasLimitWithMargin(
+        wrappedContract,
+        'deposit',
+        [],
+        { value: amountInWei },
+        WRAP_GAS_LIMIT,
+      );
+      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
       const params: any = {
         ...gasOptions,
         nonce: await ethereum.provider.getTransactionCount(wallet.address),
@@ -164,6 +174,12 @@ export async function wrapEthereum(fastify: FastifyInstance, network: string, ad
     };
   } catch (error) {
     logger.error(`Error wrapping ${wrappedInfo.nativeSymbol} to ${wrappedInfo.symbol}: ${error.message}`);
+
+    // Already classified, e.g. a gas estimate the contract refused (400) or the node did not
+    // answer (503): pass it on as it is.
+    if (error.statusCode) {
+      throw error;
+    }
 
     // Handle specific error cases
     if (error.message && error.message.includes('insufficient funds')) {

@@ -225,8 +225,16 @@ export async function openPosition(
 
   let tx;
   try {
-    const txParams = await ethereum.prepareGasOptions(undefined, CLMM_OPEN_POSITION_GAS_LIMIT);
-    txParams.value = BigNumber.from(value.toString());
+    const txValue = BigNumber.from(value.toString());
+    const gasLimit = await ethereum.gasLimitWithMargin(
+      positionManager,
+      'multicall',
+      [[calldata]],
+      { value: txValue },
+      CLMM_OPEN_POSITION_GAS_LIMIT,
+    );
+    const txParams = await ethereum.prepareGasOptions(undefined, gasLimit);
+    txParams.value = txValue;
     tx = await positionManager.multicall([calldata], txParams);
   } catch (txError: any) {
     logger.error('Transaction failed:', txError);

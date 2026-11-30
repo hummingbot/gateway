@@ -165,8 +165,12 @@ export async function executeClmmSwap(
         data = iface.encodeFunctionData('exactOutputSingle', [exactOutputParams]);
       }
 
-      // Get gas options using estimateGasPrice
-      const gasOptions = await ethereum.prepareGasOptions(undefined, CLMM_SWAP_GAS_LIMIT);
+      const gasLimit = await ethereum.txGasLimitWithMargin(
+        'swap',
+        { from: walletAddress, to: routerAddress, data },
+        CLMM_SWAP_GAS_LIMIT,
+      );
+      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
 
       // Build unsigned transaction with gas parameters
       const unsignedTx = {
@@ -199,9 +203,6 @@ export async function executeClmmSwap(
 
       const routerContract = new Contract(routerAddress, ISwapRouter02ABI, wallet);
 
-      // Use Ethereum's gas options
-      const txOptions = await ethereum.prepareGasOptions(undefined, CLMM_SWAP_GAS_LIMIT);
-
       let tx;
       if (side === 'SELL') {
         // exactInputSingle - we know the exact input amount
@@ -223,7 +224,17 @@ export async function executeClmmSwap(
           sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
         };
 
-        tx = await routerContract.exactInputSingle(exactInputParams, txOptions);
+        const gasLimit = await ethereum.gasLimitWithMargin(
+          routerContract,
+          'exactInputSingle',
+          [exactInputParams],
+          {},
+          CLMM_SWAP_GAS_LIMIT,
+        );
+        tx = await routerContract.exactInputSingle(
+          exactInputParams,
+          await ethereum.prepareGasOptions(undefined, gasLimit),
+        );
       } else {
         // exactOutputSingle - we know the exact output amount
         swapParams.amountOut = quote.rawAmountOut;
@@ -243,7 +254,17 @@ export async function executeClmmSwap(
           sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
         };
 
-        tx = await routerContract.exactOutputSingle(exactOutputParams, txOptions);
+        const gasLimit = await ethereum.gasLimitWithMargin(
+          routerContract,
+          'exactOutputSingle',
+          [exactOutputParams],
+          {},
+          CLMM_SWAP_GAS_LIMIT,
+        );
+        tx = await routerContract.exactOutputSingle(
+          exactOutputParams,
+          await ethereum.prepareGasOptions(undefined, gasLimit),
+        );
       }
 
       logger.info(`Transaction sent: ${tx.hash}`);

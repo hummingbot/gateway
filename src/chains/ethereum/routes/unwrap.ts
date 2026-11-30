@@ -98,8 +98,12 @@ export async function unwrapEthereum(fastify: FastifyInstance, network: string, 
       const iface = new utils.Interface(WETH9ABI);
       const data = iface.encodeFunctionData('withdraw', [amountInWei]);
 
-      // Get gas options using estimateGasPrice
-      const gasOptions = await ethereum.prepareGasOptions(undefined, UNWRAP_GAS_LIMIT);
+      const gasLimit = await ethereum.txGasLimitWithMargin(
+        'withdraw',
+        { from: address, to: wrappedInfo.address, data },
+        UNWRAP_GAS_LIMIT,
+      );
+      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
 
       // Build unsigned transaction with gas parameters
       const unsignedTx = {
@@ -139,8 +143,14 @@ export async function unwrapEthereum(fastify: FastifyInstance, network: string, 
         );
       }
 
-      // Prepare gas options for unwrap transaction
-      const gasOptions = await ethereum.prepareGasOptions(undefined, UNWRAP_GAS_LIMIT);
+      const gasLimit = await ethereum.gasLimitWithMargin(
+        wrappedContract,
+        'withdraw',
+        [amountInWei],
+        {},
+        UNWRAP_GAS_LIMIT,
+      );
+      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
       const params: any = {
         ...gasOptions,
         nonce: await ethereum.provider.getTransactionCount(wallet.address),
@@ -178,6 +188,12 @@ export async function unwrapEthereum(fastify: FastifyInstance, network: string, 
     };
   } catch (error) {
     logger.error(`Error unwrapping ${wrappedInfo.symbol} to ${wrappedInfo.nativeSymbol}: ${error.message}`);
+
+    // Already classified, e.g. a gas estimate the contract refused (400) or the node did not
+    // answer (503): pass it on as it is.
+    if (error.statusCode) {
+      throw error;
+    }
 
     // Handle specific error cases
     if (error.message && error.message.includes('insufficient funds')) {

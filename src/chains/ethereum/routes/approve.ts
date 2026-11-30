@@ -6,12 +6,9 @@ import { getSpender as uniswapSpender } from '../../../connectors/uniswap/uniswa
 import { TransactionStatus } from '../../../schemas/chain-schema';
 import { bigNumberWithDecimalToStr } from '../../../services/base';
 import { logger } from '../../../services/logger';
-import { Ethereum } from '../ethereum';
+import { APPROVE_GAS_LIMIT_FLOOR, Ethereum } from '../ethereum';
 import { EthereumLedger } from '../ethereum-ledger';
 import { ApproveRequestSchema, ApproveResponseSchema, ApproveRequestType, ApproveResponseType } from '../schemas';
-
-// Default gas limit for approve operations
-const APPROVE_GAS_LIMIT = 100000;
 
 // Permit2 address is constant across all chains
 const PERMIT2_ADDRESS = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
@@ -160,8 +157,12 @@ export async function approveEthereumToken(
         const iface = new utils.Interface(['function approve(address spender, uint256 amount)']);
         const data = iface.encodeFunctionData('approve', [spenderAddress, amountBigNumber]);
 
-        // Get gas options using estimateGasPrice
-        const gasOptions = await ethereum.prepareGasOptions(undefined, APPROVE_GAS_LIMIT);
+        const gasLimit = await ethereum.txGasLimitWithMargin(
+          'approve',
+          { from: address, to: fullToken.address, data },
+          APPROVE_GAS_LIMIT_FLOOR,
+        );
+        const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
 
         // Build unsigned transaction with gas parameters
         const unsignedTx = {
@@ -274,8 +275,12 @@ export async function approveEthereumToken(
           expiration,
         ]);
 
-        // Get gas options
-        const gasOptions = await ethereum.prepareGasOptions(undefined, APPROVE_GAS_LIMIT);
+        const gasLimit = await ethereum.txGasLimitWithMargin(
+          'Permit2.approve',
+          { from: address, to: PERMIT2_ADDRESS, data },
+          APPROVE_GAS_LIMIT_FLOOR,
+        );
+        const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
 
         // Build unsigned transaction
         const unsignedTx = {
@@ -314,8 +319,14 @@ export async function approveEthereumToken(
           `Calling Permit2.approve(${fullToken.address}, ${universalRouterAddress}, ${permit2Amount.toString()}, ${expiration})`,
         );
 
-        // Prepare gas options for Permit2 approval transaction
-        const gasOptions = await ethereum.prepareGasOptions(undefined, APPROVE_GAS_LIMIT);
+        const gasLimit = await ethereum.gasLimitWithMargin(
+          permit2Contract,
+          'approve',
+          [fullToken.address, universalRouterAddress, permit2Amount, expiration],
+          {},
+          APPROVE_GAS_LIMIT_FLOOR,
+        );
+        const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
 
         const permit2Tx = await permit2Contract.approve(
           fullToken.address,
@@ -361,6 +372,12 @@ export async function approveEthereumToken(
     };
   } catch (error) {
     logger.error(`Error approving token: ${error.message}`);
+
+    // Already classified, e.g. a gas estimate the contract refused (400) or the node did not
+    // answer (503): pass it on as it is.
+    if (error.statusCode) {
+      throw error;
+    }
 
     // Handle specific error cases
     if (error.message && error.message.includes('insufficient funds')) {

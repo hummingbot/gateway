@@ -136,8 +136,12 @@ export async function executeAmmSwap(
         ]);
       }
 
-      // Get gas options using estimateGasPrice
-      const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_SWAP_GAS_LIMIT);
+      const gasLimit = await ethereum.txGasLimitWithMargin(
+        'swap',
+        { from: walletAddress, to: routerAddress, data },
+        AMM_SWAP_GAS_LIMIT,
+      );
+      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
 
       // Build unsigned transaction with gas parameters
       const unsignedTx = {
@@ -170,13 +174,8 @@ export async function executeAmmSwap(
 
       const routerContract = new Contract(routerAddress, IPancakeswapV2Router02ABI.abi, wallet);
 
-      // Get gas options using estimateGasPrice
-      const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_SWAP_GAS_LIMIT);
-      const txOptions: any = { ...gasOptions };
-
-      logger.info(`Using gas options: ${JSON.stringify(txOptions)}`);
-
-      let tx;
+      let method: 'swapExactTokensForTokens' | 'swapTokensForExactTokens';
+      let args: unknown[];
       if (side === 'SELL') {
         // swapExactTokensForTokens - we know the exact input amount
         logger.info(`ExactTokensForTokens params:`);
@@ -185,14 +184,8 @@ export async function executeAmmSwap(
         logger.info(`  path: ${quote.pathAddresses}`);
         logger.info(`  deadline: ${deadline}`);
 
-        tx = await routerContract.swapExactTokensForTokens(
-          quote.rawAmountIn,
-          quote.rawMinAmountOut,
-          quote.pathAddresses,
-          walletAddress,
-          deadline,
-          txOptions,
-        );
+        method = 'swapExactTokensForTokens';
+        args = [quote.rawAmountIn, quote.rawMinAmountOut, quote.pathAddresses, walletAddress, deadline];
       } else {
         // swapTokensForExactTokens - we know the exact output amount
         logger.info(`TokensForExactTokens params:`);
@@ -201,15 +194,15 @@ export async function executeAmmSwap(
         logger.info(`  path: ${quote.pathAddresses}`);
         logger.info(`  deadline: ${deadline}`);
 
-        tx = await routerContract.swapTokensForExactTokens(
-          quote.rawAmountOut,
-          quote.rawMaxAmountIn,
-          quote.pathAddresses,
-          walletAddress,
-          deadline,
-          txOptions,
-        );
+        method = 'swapTokensForExactTokens';
+        args = [quote.rawAmountOut, quote.rawMaxAmountIn, quote.pathAddresses, walletAddress, deadline];
       }
+
+      const gasLimit = await ethereum.gasLimitWithMargin(routerContract, method, args, {}, AMM_SWAP_GAS_LIMIT);
+      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+      logger.info(`Using gas options: ${JSON.stringify(gasOptions)}`);
+
+      const tx = await routerContract[method](...args, gasOptions);
 
       logger.info(`Transaction sent: ${tx.hash}`);
 

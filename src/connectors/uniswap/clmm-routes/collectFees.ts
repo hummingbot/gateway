@@ -112,8 +112,16 @@ export async function collectFees(
   );
 
   // Execute the transaction to collect fees
-  const txParams = await ethereum.prepareGasOptions(undefined, CLMM_COLLECT_FEES_GAS_LIMIT);
-  txParams.value = BigNumber.from(value.toString());
+  const txValue = BigNumber.from(value.toString());
+  const gasLimit = await ethereum.gasLimitWithMargin(
+    positionManagerWithSigner,
+    'multicall',
+    [[calldata]],
+    { value: txValue },
+    CLMM_COLLECT_FEES_GAS_LIMIT,
+  );
+  const txParams = await ethereum.prepareGasOptions(undefined, gasLimit);
+  txParams.value = txValue;
 
   const tx = await positionManagerWithSigner.multicall([calldata], txParams);
 

@@ -171,15 +171,19 @@ export async function createPool(
   const nftManagerAddress = getUniswapV3NftManagerAddress(network);
   const nftManager = new Contract(nftManagerAddress, INftManagerCreatePoolABI, wallet);
 
-  const gasOptions = await ethereum.prepareGasOptions(undefined, CLMM_CREATE_POOL_GAS_LIMIT);
-
-  const tx = await nftManager.createAndInitializePoolIfNecessary(
-    token0.address,
-    token1.address,
-    fee,
-    sqrtPriceX96Str,
-    gasOptions,
+  // Deploying the pool is mostly code deposit, which a storage-repricing fork makes many times
+  // dearer: the estimate sets the limit, the fixed figure is only a floor.
+  const args = [token0.address, token1.address, fee, sqrtPriceX96Str];
+  const gasLimit = await ethereum.gasLimitWithMargin(
+    nftManager,
+    'createAndInitializePoolIfNecessary',
+    args,
+    {},
+    CLMM_CREATE_POOL_GAS_LIMIT,
   );
+  const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+
+  const tx = await nftManager.createAndInitializePoolIfNecessary(...args, gasOptions);
 
   logger.info(`Creating Uniswap V3 pool via tx ${tx.hash}`);
 
