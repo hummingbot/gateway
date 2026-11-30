@@ -6,6 +6,7 @@ import { TransactionStatus } from '../../../schemas/chain-schema';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
+import { readV3SwapAmounts } from '../../clmm-v3-utils';
 import { Pancakeswap } from '../pancakeswap';
 import { PancakeswapConfig } from '../pancakeswap.config';
 import { getPancakeswapV3SwapRouter02Address, ISwapRouter02ABI } from '../pancakeswap.contracts';
@@ -15,6 +16,9 @@ import { getPancakeswapClmmQuote, resolveCounterToken } from './quoteSwap';
 
 // Default gas limit for CLMM swap operations
 const CLMM_SWAP_GAS_LIMIT = 350000;
+
+// PancakeSwap V3 pool `Swap`: Uniswap V3's event plus protocolFeesToken0/1, so a different topic
+const SWAP_EVENT_TOPIC = utils.id('Swap(address,address,int256,int256,uint160,uint128,int24,uint128,uint128)');
 
 export async function executeClmmSwap(
   network: string,
@@ -283,9 +287,23 @@ export async function executeClmmSwap(
     logger.info(`Transaction hash: ${outcome.signature}`);
     logger.info(`Gas used: ${outcome.receipt.gasUsed.toString()}`);
 
-    // Calculate amounts using quote values
-    const amountIn = quote.estimatedAmountIn;
-    const amountOut = quote.estimatedAmountOut;
+    // Report what the swap moved, not what the quote predicted (#755). A settled swap must still
+    // return its hash, so an undecodable receipt is logged loudly instead of thrown.
+    const executed = readV3SwapAmounts(
+      outcome.receipt,
+      poolAddress,
+      SWAP_EVENT_TOPIC,
+      quote.inputToken.decimals,
+      quote.outputToken.decimals,
+    );
+    if (!executed) {
+      logger.warn(
+        `No Swap event for pool ${poolAddress} in ${outcome.signature}: reporting quoted ` +
+          'amounts, which may not match the fill.',
+      );
+    }
+    const amountIn = executed ? executed.amountIn : quote.estimatedAmountIn;
+    const amountOut = executed ? executed.amountOut : quote.estimatedAmountOut;
 
     // Calculate balance changes as numbers
     const baseTokenBalanceChange = side === 'BUY' ? amountOut : -amountIn;

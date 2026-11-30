@@ -32,6 +32,24 @@ const RAW_IN = utils.parseUnits('0.00127146709074549', 18).toString();
 const RAW_OUT = '999429662315995114';
 
 let router: { exactInputSingle: jest.Mock; exactOutputSingle: jest.Mock };
+const receiptLogs: { address: string; topics: string[]; data: string }[] = [];
+
+/**
+ * The pool's own Swap event, in PancakeSwap V3's layout: Uniswap V3's fields plus
+ * protocolFeesToken0/1. Signed from the pool's side: positive in, negative out.
+ */
+const pancakeSwapLog = (amount0: string, amount1: string) => ({
+  address: POOL,
+  topics: [
+    utils.id('Swap(address,address,int256,int256,uint160,uint128,int24,uint128,uint128)'),
+    utils.hexZeroPad(WALLET, 32),
+    utils.hexZeroPad(WALLET, 32),
+  ],
+  data: utils.defaultAbiCoder.encode(
+    ['int256', 'int256', 'uint160', 'uint128', 'int24', 'uint128', 'uint128'],
+    [amount0, amount1, '79228162514264337593543950336', '1000000', 0, 0, 0],
+  ),
+});
 
 const primeMocks = () => {
   (Pancakeswap.getInstance as jest.Mock).mockResolvedValue({});
@@ -74,7 +92,7 @@ const primeMocks = () => {
       confirmed: true,
       signature: TX_HASH,
       fee: 0.00001,
-      receipt: { gasUsed: BigNumber.from(120000), logs: [] },
+      receipt: { gasUsed: BigNumber.from(120000), logs: receiptLogs },
     }),
   });
 };
@@ -82,6 +100,7 @@ const primeMocks = () => {
 describe('pancakeswap clmm execute-swap', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    receiptLogs.length = 0;
     primeMocks();
   });
 
@@ -103,5 +122,19 @@ describe('pancakeswap clmm execute-swap', () => {
     expect(params.amountOut).toBe(RAW_OUT);
     expect(params.amountInMaximum).toBe('1277824426529221');
     expect(params.sqrtPriceLimitX96).toBe('0');
+  });
+
+  // #755: the reply carried the quote's estimate rather than what the swap moved, so any gap
+  // between quote and fill (up to the allowed slippage) was reported wrong. Issue figures: sold
+  // 0.001 WBNB, the swap transferred 0.572523328669059015 USDT. USDT is the pool's token0.
+  it('reports the amounts the pool swapped, not the quoted ones', async () => {
+    receiptLogs.push(pancakeSwapLog('-572523328669059015', '1000000000000000'));
+
+    const result = await executeClmmSwap('bsc', WALLET, POOL, 'WBNB', 'SELL', 0.001, 1);
+
+    expect(result.data.amountIn).toBe(0.001);
+    expect(result.data.amountOut).toBe(0.572523328669059);
+    expect(result.data.baseTokenBalanceChange).toBe(-0.001);
+    expect(result.data.quoteTokenBalanceChange).toBe(0.572523328669059);
   });
 });

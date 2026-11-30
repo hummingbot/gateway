@@ -1,5 +1,5 @@
 import { Contract } from '@ethersproject/contracts';
-import { BigNumberish } from 'ethers';
+import { BigNumber, BigNumberish, providers, utils } from 'ethers';
 
 import { BinLiquidity } from '../schemas/clmm-schema';
 
@@ -205,4 +205,38 @@ export async function computeV3BinDistribution(args: {
     });
   }
   return bins;
+}
+
+/**
+ * Read what a V3 single-pool swap actually moved, from the pool's `Swap` event in the receipt.
+ *
+ * The quote is an estimate taken before the transaction lands, and the fill can differ from
+ * it: the pool moves under the trade, or the trade is sandwiched. Those are exactly the cases
+ * a caller needs to see. Uniswap and PancakeSwap V3 pools both open the event's data with the
+ * signed `amount0` and `amount1` (positive is what the pool took in, negative what it paid
+ * out); PancakeSwap appends two protocol-fee fields and so has its own topic. Returns null if
+ * the event is absent.
+ */
+export function readV3SwapAmounts(
+  receipt: providers.TransactionReceipt,
+  poolAddress: string,
+  swapEventTopic: string,
+  inputDecimals: number,
+  outputDecimals: number,
+): { amountIn: number; amountOut: number } | null {
+  const swapLog = receipt.logs.find(
+    (log) => log.address.toLowerCase() === poolAddress.toLowerCase() && log.topics[0] === swapEventTopic,
+  );
+  if (!swapLog) {
+    return null;
+  }
+
+  const [amount0, amount1] = utils.defaultAbiCoder.decode(['int256', 'int256'], swapLog.data) as BigNumber[];
+  const rawIn = amount0.isNegative() ? amount1 : amount0;
+  const rawOut = amount0.isNegative() ? amount0 : amount1;
+
+  return {
+    amountIn: Number(utils.formatUnits(rawIn, inputDecimals)),
+    amountOut: Number(utils.formatUnits(rawOut.mul(-1), outputDecimals)),
+  };
 }
