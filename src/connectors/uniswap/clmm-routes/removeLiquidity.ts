@@ -76,11 +76,6 @@ export async function removeLiquidity(
     fee: position.fee,
   });
 
-  // Determine base and quote tokens - WETH or lower address is base
-  const isBaseToken0 =
-    token0.symbol === 'WETH' ||
-    (token1.symbol !== 'WETH' && token0.address.toLowerCase() < token1.address.toLowerCase());
-
   // Get current liquidity
   const currentLiquidity = position.liquidity;
 
@@ -187,9 +182,9 @@ export async function removeLiquidity(
   const token0AmountRemoved = formatTokenAmount(totalAmount0.quotient.toString(), token0.decimals);
   const token1AmountRemoved = formatTokenAmount(totalAmount1.quotient.toString(), token1.decimals);
 
-  // Map back to base and quote amounts
-  const baseTokenAmountRemoved = isBaseToken0 ? token0AmountRemoved : token1AmountRemoved;
-  const quoteTokenAmountRemoved = isBaseToken0 ? token1AmountRemoved : token0AmountRemoved;
+  // token0 is base and token1 quote, as pool-info and position-info name them for this pool.
+  const baseTokenAmountRemoved = token0AmountRemoved;
+  const quoteTokenAmountRemoved = token1AmountRemoved;
 
   return {
     signature: outcome.signature,

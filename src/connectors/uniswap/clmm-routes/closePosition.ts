@@ -71,11 +71,6 @@ export async function closePosition(
     fee: position.fee,
   });
 
-  // Determine base and quote tokens - WETH or lower address is base
-  const isBaseToken0 =
-    token0.symbol === 'WETH' ||
-    (token1.symbol !== 'WETH' && token0.address.toLowerCase() < token1.address.toLowerCase());
-
   // Get current liquidity
   const currentLiquidity = position.liquidity;
 
@@ -185,12 +180,12 @@ export async function closePosition(
   const token0FeeAmount = formatTokenAmount(feeAmount0.toString(), token0.decimals);
   const token1FeeAmount = formatTokenAmount(feeAmount1.toString(), token1.decimals);
 
-  // Map back to base and quote amounts
-  const baseTokenAmountRemoved = isBaseToken0 ? token0AmountRemoved : token1AmountRemoved;
-  const quoteTokenAmountRemoved = isBaseToken0 ? token1AmountRemoved : token0AmountRemoved;
+  // token0 is base and token1 quote, as pool-info and position-info name them for this pool.
+  const baseTokenAmountRemoved = token0AmountRemoved;
+  const quoteTokenAmountRemoved = token1AmountRemoved;
 
-  const baseFeeAmountCollected = isBaseToken0 ? token0FeeAmount : token1FeeAmount;
-  const quoteFeeAmountCollected = isBaseToken0 ? token1FeeAmount : token0FeeAmount;
+  const baseFeeAmountCollected = token0FeeAmount;
+  const quoteFeeAmountCollected = token1FeeAmount;
 
   // In Ethereum there's no position rent to refund, but we include it for API compatibility
   const positionRentRefunded = 0;

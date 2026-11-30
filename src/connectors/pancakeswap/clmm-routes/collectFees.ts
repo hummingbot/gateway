@@ -62,10 +62,6 @@ export async function collectFees(
     fee: position.fee,
   });
 
-  const isBaseToken0 =
-    token0.symbol === 'WETH' ||
-    (token1.symbol !== 'WETH' && token0.address.toLowerCase() < token1.address.toLowerCase());
-
   const feeAmount0 = position.tokensOwed0;
   const feeAmount1 = position.tokensOwed1;
 
@@ -119,8 +115,9 @@ export async function collectFees(
   const token0FeeAmount = formatTokenAmount(feeAmount0.toString(), token0.decimals);
   const token1FeeAmount = formatTokenAmount(feeAmount1.toString(), token1.decimals);
 
-  const baseFeeAmountCollected = isBaseToken0 ? token0FeeAmount : token1FeeAmount;
-  const quoteFeeAmountCollected = isBaseToken0 ? token1FeeAmount : token0FeeAmount;
+  // token0 is base and token1 quote, as pool-info and position-info name them for this pool.
+  const baseFeeAmountCollected = token0FeeAmount;
+  const quoteFeeAmountCollected = token1FeeAmount;
 
   return {
     signature: outcome.signature,

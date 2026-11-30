@@ -90,10 +90,8 @@ export async function getPositionsOwned(
         liquidity: positionDetails.liquidity.toString(),
       });
 
-      const isBaseToken0 =
-        token0.symbol === 'WETH' ||
-        (token1.symbol !== 'WETH' && token0.address.toLowerCase() < token1.address.toLowerCase());
-
+      // token0 is base and token1 quote, the orientation pool-info gives the same pool, so the
+      // price and range below (token1 per token0) are quote per base and agree with pool-info.
       positions.push({
         address: tokenId.toString(),
         poolAddress: computePoolAddress({
@@ -102,24 +100,12 @@ export async function getPositionsOwned(
           tokenB: token1,
           fee: positionDetails.fee,
         }),
-        baseTokenAddress: isBaseToken0 ? token0.address : token1.address,
-        quoteTokenAddress: isBaseToken0 ? token1.address : token0.address,
-        baseTokenAmount: formatTokenAmount(
-          (isBaseToken0 ? position.amount0 : position.amount1).quotient.toString(),
-          isBaseToken0 ? token0.decimals : token1.decimals,
-        ),
-        quoteTokenAmount: formatTokenAmount(
-          (isBaseToken0 ? position.amount1 : position.amount0).quotient.toString(),
-          isBaseToken0 ? token1.decimals : token0.decimals,
-        ),
-        baseFeeAmount: formatTokenAmount(
-          (isBaseToken0 ? positionDetails.tokensOwed0 : positionDetails.tokensOwed1).toString(),
-          isBaseToken0 ? token0.decimals : token1.decimals,
-        ),
-        quoteFeeAmount: formatTokenAmount(
-          (isBaseToken0 ? positionDetails.tokensOwed1 : positionDetails.tokensOwed0).toString(),
-          isBaseToken0 ? token1.decimals : token0.decimals,
-        ),
+        baseTokenAddress: token0.address,
+        quoteTokenAddress: token1.address,
+        baseTokenAmount: formatTokenAmount(position.amount0.quotient.toString(), token0.decimals),
+        quoteTokenAmount: formatTokenAmount(position.amount1.quotient.toString(), token1.decimals),
+        baseFeeAmount: formatTokenAmount(positionDetails.tokensOwed0.toString(), token0.decimals),
+        quoteFeeAmount: formatTokenAmount(positionDetails.tokensOwed1.toString(), token1.decimals),
         lowerBinId: positionDetails.tickLower,
         upperBinId: positionDetails.tickUpper,
         lowerPrice: parseFloat(tickToPrice(token0, token1, positionDetails.tickLower).toSignificant(6)),
