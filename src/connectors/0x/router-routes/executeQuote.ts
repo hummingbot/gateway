@@ -15,7 +15,6 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   }
 
   const ethereum = await Ethereum.getInstance(network);
-  const wallet = await ethereum.getWallet(walletAddress);
   const zeroX = await ZeroX.getInstance(network);
 
   logger.info(`Executing quote ${quoteId} on ${network}`);
@@ -27,10 +26,10 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       throw httpErrors.badRequest(`Token ${quote.sellTokenAddress} not found`);
     }
 
-    const tokenContract = ethereum.getContract(quote.sellTokenAddress, wallet);
-    const allowance = await ethereum.getERC20Allowance(
+    const tokenContract = ethereum.getContract(quote.sellTokenAddress, ethereum.provider);
+    const allowance = await ethereum.getERC20AllowanceByAddress(
       tokenContract,
-      wallet,
+      walletAddress,
       quote.allowanceTarget,
       sellTokenInfo.decimals,
     );
@@ -43,15 +42,15 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     }
   }
 
-  // Execute the swap transaction
-  const txData = {
+  // Execute the swap transaction. The gas figure 0x simulated is the floor under the node's
+  // own estimate.
+  const txResponse = await ethereum.sendTransactionForWallet(walletAddress, {
     to: quote.to,
     data: quote.data,
     value: quote.value,
     gasLimit: parseInt(quote.estimatedGas || quote.gas),
-  };
-
-  const txResponse = await wallet.sendTransaction(txData);
+    description: `0x swap of ${quote.sellAmount} ${quote.sellTokenAddress}`,
+  });
   const txReceipt = await ethereum.handleTransactionExecution(txResponse);
 
   // Get token info for formatting amounts

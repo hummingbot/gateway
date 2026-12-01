@@ -1,7 +1,6 @@
 import { Contract } from '@ethersproject/contracts';
 import { Percent, CurrencyAmount } from '@pancakeswap/sdk';
 import { NonfungiblePositionManager, Position, computePoolAddress } from '@pancakeswap/v3-sdk';
-import { BigNumber } from 'ethers';
 import JSBI from 'jsbi';
 import { Address } from 'viem';
 
@@ -9,6 +8,7 @@ import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { TransactionStatus } from '../../../schemas/chain-schema';
 import { RemoveLiquidityResponseType } from '../../../schemas/clmm-schema';
 import { httpErrors } from '../../../services/error-handler';
+import { positionManagerCall } from '../../clmm-v3-utils';
 import { slippageBasisPoints } from '../../evm-slippage';
 import { Pancakeswap } from '../pancakeswap';
 import { PancakeswapConfig } from '../pancakeswap.config';
@@ -39,10 +39,6 @@ export async function removeLiquidity(
 
   const pancakeswap = await Pancakeswap.getInstance(network);
   const ethereum = await Ethereum.getInstance(network);
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) {
-    throw httpErrors.badRequest('Wallet not found');
-  }
 
   const positionManagerAddress = getPancakeswapV3NftManagerAddress(network);
 
@@ -70,10 +66,6 @@ export async function removeLiquidity(
     tokenB: token1,
     fee: position.fee,
   });
-
-  const isBaseToken0 =
-    token0.symbol === 'WETH' ||
-    (token1.symbol !== 'WETH' && token0.address.toLowerCase() < token1.address.toLowerCase());
 
   const currentLiquidity = position.liquidity;
   const pool = await pancakeswap.getV3Pool(token0, token1, position.fee);
@@ -130,23 +122,16 @@ export async function removeLiquidity(
 
   const { calldata, value } = NonfungiblePositionManager.removeCallParameters(positionSDK, removeParams);
 
-  const positionManagerWithSigner = new Contract(
-    positionManagerAddress,
-    [
-      {
-        inputs: [{ internalType: 'bytes[]', name: 'data', type: 'bytes[]' }],
-        name: 'multicall',
-        outputs: [{ internalType: 'bytes[]', name: 'results', type: 'bytes[]' }],
-        stateMutability: 'payable',
-        type: 'function',
-      },
-    ],
-    wallet,
+  const tx = await ethereum.sendTransactionForWallet(
+    walletAddress,
+    positionManagerCall(
+      positionManagerAddress,
+      calldata,
+      value,
+      CLMM_REMOVE_LIQUIDITY_GAS_LIMIT,
+      `remove liquidity from position ${positionAddress}`,
+    ),
   );
-
-  const txParams = await ethereum.prepareGasOptions(undefined, CLMM_REMOVE_LIQUIDITY_GAS_LIMIT);
-  txParams.value = BigNumber.from(value.toString());
-  const tx = await positionManagerWithSigner.multicall([calldata], txParams);
   const outcome = await ethereum.handleTransactionConfirmation(tx);
   if (!outcome.confirmed) {
     // Still pending — the amounts below were computed before sending and have not moved.
@@ -156,8 +141,9 @@ export async function removeLiquidity(
   const token0AmountRemoved = formatTokenAmount(totalAmount0.quotient.toString(), token0.decimals);
   const token1AmountRemoved = formatTokenAmount(totalAmount1.quotient.toString(), token1.decimals);
 
-  const baseTokenAmountRemoved = isBaseToken0 ? token0AmountRemoved : token1AmountRemoved;
-  const quoteTokenAmountRemoved = isBaseToken0 ? token1AmountRemoved : token0AmountRemoved;
+  // token0 is base and token1 quote, as pool-info and position-info name them for this pool.
+  const baseTokenAmountRemoved = token0AmountRemoved;
+  const quoteTokenAmountRemoved = token1AmountRemoved;
 
   return {
     signature: outcome.signature,

@@ -45,56 +45,73 @@ function versionedTx(): VersionedTransaction {
   return new VersionedTransaction(message);
 }
 
-describe('Solana.sendAndConfirmTransaction compute simulation', () => {
-  const sendAndConfirm = (Solana.prototype as any).sendAndConfirmTransaction as (
-    this: unknown,
-    tx: Transaction,
-  ) => Promise<{ signature: string; fee: number }>;
-
-  it('does not broadcast when the compute-estimation simulation returned an error', async () => {
-    const _sendAndConfirmRawTransaction = jest.fn();
+describe('Solana.sendAndConfirmTransactionForWallet compute simulation', () => {
+  // The real simulation helpers, against a mocked node: the send simulates once and sizes
+  // the compute-unit limit from that one result.
+  const withNode = (simulateTransaction: jest.Mock) => {
+    const sendAndConfirmTransaction = jest.fn(async () => ({ signature: 'sig', fee: 0.000005 }));
+    const prepareWallet = jest.fn(async () => ({ wallet: Keypair.generate(), walletType: 'local' }));
     const fakeThis = {
-      config: { defaultComputeUnits: 200000 },
-      estimateGasPrice: jest.fn(async () => 0.1),
-      connection: {
-        simulateTransaction: jest.fn(async () => ({
-          value: {
-            err: { InstructionError: [0, { Custom: 6018 }] },
-            unitsConsumed: 10385,
-            logs: [
-              'Program whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc invoke [1]',
-              'Program whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc failed: custom program error: 0x1782',
-            ],
-          },
-        })),
-      },
-      _sendAndConfirmRawTransaction,
+      connection: { simulateTransaction },
+      simulateTransaction: (Solana.prototype as any).simulateTransaction,
+      simulateWithErrorHandling: (Solana.prototype as any).simulateWithErrorHandling,
+      prepareWallet,
+      sendAndConfirmTransaction,
     };
+    return { fakeThis, sendAndConfirmTransaction, prepareWallet };
+  };
 
-    await expect(sendAndConfirm.call(fakeThis, legacyTx())).rejects.toMatchObject({
-      code: 'SLIPPAGE_EXCEEDED',
-    });
-    expect(_sendAndConfirmRawTransaction).not.toHaveBeenCalled();
-  });
-
-  it('budgets for the compute-budget instructions it adds, not only what simulation reported', async () => {
+  it('simulates once and budgets for the compute-budget instructions it adds', async () => {
     // A plain transfer simulates at ~150 units; the set-limit and set-price
     // instructions the send adds cost 150 each on top, which a 10% margin cannot cover.
-    const prepareTx = jest.fn(async (tx: Transaction) => tx);
-    const fakeThis = {
-      config: { defaultComputeUnits: 200000 },
-      estimateGasPrice: jest.fn(async () => 0.1),
-      connection: { simulateTransaction: jest.fn(async () => ({ value: { err: null, unitsConsumed: 150 } })) },
-      prepareTx,
-      _sendAndConfirmRawTransaction: jest.fn(async () => ({ confirmed: true, signature: 'sig', txData: {} })),
-      getFee: jest.fn(() => 0.000005),
-    };
-    const tx = legacyTx();
-    tx.serialize = jest.fn(() => Buffer.from([])) as any;
+    const simulateTransaction = jest.fn(async () => ({ value: { err: null, unitsConsumed: 150 } }));
+    const { fakeThis, sendAndConfirmTransaction } = withNode(simulateTransaction);
+    const tx = versionedTx();
 
-    await sendAndConfirm.call(fakeThis, tx);
+    await chokepoint.call(fakeThis, tx, WALLET, [], 0.1);
 
-    expect(prepareTx).toHaveBeenCalledWith(tx, 0.1, Math.ceil(150 * 1.1) + 450, []);
+    expect(simulateTransaction).toHaveBeenCalledTimes(1);
+    expect(sendAndConfirmTransaction).toHaveBeenCalledWith(tx, expect.any(Array), Math.ceil(150 * 1.1) + 450, 0.1);
+  });
+
+  it('sends nothing when the simulation returned an error', async () => {
+    const simulateTransaction = jest.fn(async () => ({
+      value: {
+        err: { InstructionError: [0, { Custom: 6018 }] },
+        unitsConsumed: 10385,
+        logs: [
+          'Program whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc invoke [1]',
+          'Program whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc failed: custom program error: 0x1782',
+        ],
+      },
+    }));
+    const { fakeThis, sendAndConfirmTransaction } = withNode(simulateTransaction);
+
+    await expect(chokepoint.call(fakeThis, versionedTx(), WALLET)).rejects.toMatchObject({ statusCode: 400 });
+    expect(sendAndConfirmTransaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses with a 503, and sends nothing, when the node cannot simulate', async () => {
+    // Before, the node failing here became a 400 "simulation failed", and a second,
+    // failed simulation sent the transaction with a guessed 200k compute-unit limit.
+    const simulateTransaction = jest.fn(async () => {
+      throw new Error('fetch failed');
+    });
+    const { fakeThis, sendAndConfirmTransaction, prepareWallet } = withNode(simulateTransaction);
+
+    await expect(chokepoint.call(fakeThis, versionedTx(), WALLET)).rejects.toMatchObject({
+      statusCode: 503,
+      message: expect.stringContaining('fetch failed'),
+    });
+    expect(prepareWallet).not.toHaveBeenCalled();
+    expect(sendAndConfirmTransaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses with a 503 when the node does not report the compute units used', async () => {
+    const { fakeThis, sendAndConfirmTransaction } = withNode(jest.fn(async () => ({ value: { err: null } })));
+
+    await expect(chokepoint.call(fakeThis, versionedTx(), WALLET)).rejects.toMatchObject({ statusCode: 503 });
+    expect(sendAndConfirmTransaction).not.toHaveBeenCalled();
   });
 });
 
@@ -106,7 +123,7 @@ describe('Solana.sendAndConfirmTransactionForWallet', () => {
     const walletKeypair = Keypair.generate();
     const sendAndConfirmTransaction = jest.fn(async () => ({ signature: 'sig', fee: 0.0001 }));
     const fakeThis = {
-      simulateWithErrorHandling: jest.fn(),
+      simulateWithErrorHandling: jest.fn(async () => 100000),
       prepareWallet: jest.fn(async () => ({ wallet: walletKeypair, walletType: 'local' })),
       sendAndConfirmTransaction,
       estimateGasPrice: jest.fn(async () => 0.00001),
@@ -124,7 +141,7 @@ describe('Solana.sendAndConfirmTransactionForWallet', () => {
   });
 
   it('defaults a missing fee payer to the wallet before simulating a legacy tx (regression)', async () => {
-    const simulateWithErrorHandling = jest.fn();
+    const simulateWithErrorHandling = jest.fn(async () => 100000);
     const sendAndConfirmTransaction = jest.fn(async () => ({ signature: 'local-sig', fee: 0.0001 }));
     const fakeThis = {
       simulateWithErrorHandling,
@@ -165,15 +182,14 @@ describe('Solana.sendAndConfirmTransactionForWallet', () => {
       txData: { meta: { fee: 5000 } },
     }));
     const fakeThis = {
-      simulateWithErrorHandling: jest.fn(),
+      simulateWithErrorHandling: jest.fn(async () => 100000),
       prepareWallet: jest.fn(async () => ({ wallet: walletKeypair.publicKey, walletType: 'hardware' })),
       signTransactionByType,
       _sendAndConfirmRawTransaction,
       getFee: jest.fn(() => 0.000005),
       estimateGasPrice: jest.fn(async () => 0.00001),
-      config: { confirmRetryCount: 3, defaultComputeUnits: 200000 },
+      config: { confirmRetryCount: 3 },
       connection: {
-        simulateTransaction: jest.fn(async () => ({ value: { unitsConsumed: 100000 } })),
         getLatestBlockhashAndContext: jest.fn(async () => ({
           value: { lastValidBlockHeight: 100, blockhash: BLOCKHASH },
         })),
@@ -210,7 +226,7 @@ describe('Solana.sendAndConfirmTransactionForWallet', () => {
   });
 
   it('does not touch the fee payer of a versioned tx (it is baked into the message)', async () => {
-    const simulateWithErrorHandling = jest.fn();
+    const simulateWithErrorHandling = jest.fn(async () => 100000);
     const sendAndConfirmTransaction = jest.fn(async () => ({ signature: 'v0-sig', fee: 0.0002 }));
     const fakeThis = {
       simulateWithErrorHandling,

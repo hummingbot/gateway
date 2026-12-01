@@ -54,6 +54,7 @@ const primeMocks = (receipt: any) => {
     provider: {},
     getWallet: jest.fn().mockResolvedValue({ address: mockWallet }),
     prepareGasOptions: jest.fn().mockResolvedValue({}),
+    sendTransactionForWallet: jest.fn().mockResolvedValue({ hash: txHash, nonce: 1 }),
     handleTransactionExecution: jest.fn().mockResolvedValue(receipt),
   };
   ethereum.handleTransactionConfirmation = RealEthereum.prototype.handleTransactionConfirmation.bind(ethereum);
@@ -68,8 +69,9 @@ const primeMocks = (receipt: any) => {
     token1: jest.fn().mockResolvedValue(DAI.address),
     totalSupply: jest.fn().mockResolvedValue(BigNumber.from('10000000000000000000')),
     getReserves: jest.fn().mockResolvedValue([BigNumber.from('100000000'), BigNumber.from('100000000000000000000')]),
-    // Router write
-    removeLiquidity: jest.fn().mockResolvedValue({ hash: txHash }),
+    // Router write: the route encodes the call and hands it to sendTransactionForWallet
+    address: '0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24',
+    interface: { encodeFunctionData: jest.fn().mockReturnValue('0xbaa2abde') },
   }));
 };
 

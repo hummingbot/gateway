@@ -86,11 +86,6 @@ export async function createPool(
 
   const ethereum = await Ethereum.getInstance(network);
 
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) {
-    throw httpErrors.badRequest('Wallet not found');
-  }
-
   const { token: baseTokenInfo, isEth: baseIsEth } = await resolveToken(ethereum, baseToken);
   const { token: quoteTokenInfo, isEth: quoteIsEth } = await resolveToken(ethereum, quoteToken);
 
@@ -170,7 +165,7 @@ export async function createPool(
   }
 
   // Router with signer. addLiquidity auto-creates the pair via the factory if it does not yet exist.
-  const router = new Contract(routerAddress, IPancakeswapV2Router02ABI.abi, wallet);
+  const router = new Contract(routerAddress, IPancakeswapV2Router02ABI.abi, ethereum.provider);
 
   const deadline = Math.floor(Date.now() / 1000) + 60 * 20; // 20 minutes from now
 
@@ -185,8 +180,13 @@ export async function createPool(
     const erc20RawAmount = baseIsEth ? rawQuoteAmount : rawBaseAmount;
     const erc20RawMinAmount = baseIsEth ? rawQuoteMinAmount : rawBaseMinAmount;
 
-    const tokenContract = ethereum.getContract(erc20TokenInfo.address, wallet);
-    const allowance = await ethereum.getERC20Allowance(tokenContract, wallet, routerAddress, erc20TokenInfo.decimals);
+    const tokenContract = ethereum.getContract(erc20TokenInfo.address, ethereum.provider);
+    const allowance = await ethereum.getERC20AllowanceByAddress(
+      tokenContract,
+      walletAddress,
+      routerAddress,
+      erc20TokenInfo.decimals,
+    );
     const currentAllowance = BigNumber.from(allowance.value);
     if (currentAllowance.lt(erc20RawAmount)) {
       throw new Error(
@@ -196,31 +196,29 @@ export async function createPool(
       );
     }
 
-    const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_CREATE_POOL_GAS_LIMIT);
-    gasOptions.value = ethRawAmount;
-
-    tx = await router.addLiquidityETH(
-      erc20TokenInfo.address,
-      erc20RawAmount,
-      erc20RawMinAmount,
-      ethRawMinAmount,
-      walletAddress,
-      deadline,
-      gasOptions,
-    );
+    // Creating the pair deploys a contract, which a storage-repricing fork makes many times
+    // dearer: the estimate sets the limit, the fixed figure is only a floor.
+    const args = [erc20TokenInfo.address, erc20RawAmount, erc20RawMinAmount, ethRawMinAmount, walletAddress, deadline];
+    tx = await ethereum.sendTransactionForWallet(walletAddress, {
+      to: router.address,
+      data: router.interface.encodeFunctionData('addLiquidityETH', args),
+      value: ethRawAmount,
+      gasLimit: AMM_CREATE_POOL_GAS_LIMIT,
+      description: `addLiquidityETH via ${router.address}`,
+    });
   } else {
     // Both sides are ERC20 → addLiquidity. Both need an allowance to the router.
-    const baseTokenContract = ethereum.getContract(baseTokenInfo.address, wallet);
-    const baseAllowance = await ethereum.getERC20Allowance(
+    const baseTokenContract = ethereum.getContract(baseTokenInfo.address, ethereum.provider);
+    const baseAllowance = await ethereum.getERC20AllowanceByAddress(
       baseTokenContract,
-      wallet,
+      walletAddress,
       routerAddress,
       baseTokenInfo.decimals,
     );
-    const quoteTokenContract = ethereum.getContract(quoteTokenInfo.address, wallet);
-    const quoteAllowance = await ethereum.getERC20Allowance(
+    const quoteTokenContract = ethereum.getContract(quoteTokenInfo.address, ethereum.provider);
+    const quoteAllowance = await ethereum.getERC20AllowanceByAddress(
       quoteTokenContract,
-      wallet,
+      walletAddress,
       routerAddress,
       quoteTokenInfo.decimals,
     );
@@ -240,9 +238,7 @@ export async function createPool(
       );
     }
 
-    const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_CREATE_POOL_GAS_LIMIT);
-
-    tx = await router.addLiquidity(
+    const args = [
       baseTokenInfo.address,
       quoteTokenInfo.address,
       rawBaseAmount,
@@ -251,8 +247,13 @@ export async function createPool(
       rawQuoteMinAmount,
       walletAddress,
       deadline,
-      gasOptions,
-    );
+    ];
+    tx = await ethereum.sendTransactionForWallet(walletAddress, {
+      to: router.address,
+      data: router.interface.encodeFunctionData('addLiquidity', args),
+      gasLimit: AMM_CREATE_POOL_GAS_LIMIT,
+      description: `addLiquidity via ${router.address}`,
+    });
   }
 
   logger.info(`Creating Pancakeswap V2 pool ${baseTokenInfo.symbol}/${quoteTokenInfo.symbol} via tx ${tx.hash}`);

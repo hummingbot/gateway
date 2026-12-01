@@ -85,6 +85,7 @@ describe('POST /execute-quote — Permit2 expiration handling', () => {
       getContract: jest.fn().mockReturnValue(mockTokenContract),
       getWallet: jest.fn().mockResolvedValue(mockWallet),
       prepareGasOptions: jest.fn().mockResolvedValue({ gasLimit: BigNumber.from(500000) }),
+      sendTransactionForWallet: jest.fn().mockResolvedValue({ hash: '0xabc', nonce: 1 }),
       handleTransactionExecution: jest.fn().mockResolvedValue({
         transactionHash: '0xabc',
         gasUsed: BigNumber.from(210000),

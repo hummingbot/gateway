@@ -71,15 +71,15 @@ export async function getPositionInfo(
 
 export async function checkLPAllowance(
   ethereum: any,
-  wallet: any,
+  ownerAddress: string,
   poolAddress: string,
   routerAddress: string,
   requiredAmount: BigNumber,
 ): Promise<void> {
-  const lpTokenContract = ethereum.getContract(poolAddress, wallet);
-  const lpAllowance = await ethereum.getERC20Allowance(
+  const lpTokenContract = ethereum.getContract(poolAddress, ethereum.provider);
+  const lpAllowance = await ethereum.getERC20AllowanceByAddress(
     lpTokenContract,
-    wallet,
+    ownerAddress,
     routerAddress,
     18, // LP tokens typically have 18 decimals
   );

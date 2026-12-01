@@ -43,17 +43,15 @@ const mockEthereum = (allowance: string) => {
   const tokens: Record<string, any> = { [mockWETH.address]: mockWETH, [mockUSDC.address]: mockUSDC };
   const txResponse = { hash: '0xabcdef' };
   const txReceipt = { transactionHash: '0xabcdef', status: 1 };
-  const wallet = { address: WALLET, sendTransaction: jest.fn().mockResolvedValue(txResponse) };
   const ethereum = {
-    wallet,
     txResponse,
     txReceipt,
     nativeTokenSymbol: 'ETH',
-    getWallet: jest.fn().mockResolvedValue(wallet),
+    provider: {},
+    sendTransactionForWallet: jest.fn().mockResolvedValue(txResponse),
     getContract: jest.fn().mockReturnValue({}),
     getToken: jest.fn(async (address: string) => tokens[address]),
-    getERC20Allowance: jest.fn().mockResolvedValue({ value: BigNumber.from(allowance) }),
-    approveERC20: jest.fn(),
+    getERC20AllowanceByAddress: jest.fn().mockResolvedValue({ value: BigNumber.from(allowance) }),
     handleTransactionExecution: jest.fn().mockResolvedValue(txReceipt),
     handleExecuteQuoteTransactionConfirmation: jest.fn().mockReturnValue({ signature: '0xabcdef', status: 1 }),
   };
@@ -92,13 +90,16 @@ describe('POST /execute-quote (0x)', () => {
     const response = await execute(server);
 
     expect(response.statusCode).toBe(200);
-    // estimatedGas wins over gas as the limit.
-    expect(ethereum.wallet.sendTransaction).toHaveBeenCalledWith({
-      to: mockQuoteData.to,
-      data: mockQuoteData.data,
-      value: mockQuoteData.value,
-      gasLimit: 200000,
-    });
+    // 0x's estimatedGas (over gas) is the floor under the node's estimate.
+    expect(ethereum.sendTransactionForWallet).toHaveBeenCalledWith(
+      WALLET,
+      expect.objectContaining({
+        to: mockQuoteData.to,
+        data: mockQuoteData.data,
+        value: mockQuoteData.value,
+        gasLimit: 200000,
+      }),
+    );
     expect(ethereum.handleTransactionExecution).toHaveBeenCalledWith(ethereum.txResponse);
     expect(ethereum.handleExecuteQuoteTransactionConfirmation).toHaveBeenCalledWith(
       ethereum.txReceipt,
@@ -121,7 +122,7 @@ describe('POST /execute-quote (0x)', () => {
     expect(parseWire(response.body).message).toBe('Quote not found or expired');
   });
 
-  it('refuses to send when the allowance does not cover the sell amount, and does not approve', async () => {
+  it('refuses to send when the allowance does not cover the sell amount', async () => {
     quoteCache.set(QUOTE_ID, '0x', mockQuoteData, { slippagePct: 0.5 });
     const ethereum = mockEthereum('0');
 
@@ -129,7 +130,6 @@ describe('POST /execute-quote (0x)', () => {
 
     expect(response.statusCode).toBe(400);
     expect(parseWire(response.body).message).toBe('Insufficient allowance for WETH. Required: 0.1, Current: 0');
-    expect(ethereum.approveERC20).not.toHaveBeenCalled();
-    expect(ethereum.wallet.sendTransaction).not.toHaveBeenCalled();
+    expect(ethereum.sendTransactionForWallet).not.toHaveBeenCalled();
   });
 });

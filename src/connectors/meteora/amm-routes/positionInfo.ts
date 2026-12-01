@@ -1,4 +1,4 @@
-import { q64ToDecimal } from '@meteora-ag/cp-amm-sdk';
+import { getUnClaimLpFee, q64ToDecimal } from '@meteora-ag/cp-amm-sdk';
 import { PublicKey } from '@solana/web3.js';
 import BN from 'bn.js';
 import { Decimal } from 'decimal.js';
@@ -36,6 +36,8 @@ export async function getPositionInfo(
   let totalLiquidity = new BN(0);
   let baseRaw = new BN(0);
   let quoteRaw = new BN(0);
+  let baseFeeRaw = new BN(0);
+  let quoteFeeRaw = new BN(0);
   const breakdown: PositionDetail[] = [];
   for (const { position, positionState } of positions) {
     const liquidity = positionState.unlockedLiquidity;
@@ -53,11 +55,18 @@ export async function getPositionInfo(
     });
     baseRaw = baseRaw.add(wq.outAmountA);
     quoteRaw = quoteRaw.add(wq.outAmountB);
+    // DAMM v2 keeps a position's trading fees apart from its liquidity, so a withdraw quote
+    // leaves them out; they are claimed separately (#767)
+    const { feeTokenA, feeTokenB } = getUnClaimLpFee(poolState, positionState);
+    baseFeeRaw = baseFeeRaw.add(feeTokenA);
+    quoteFeeRaw = quoteFeeRaw.add(feeTokenB);
     breakdown.push({
       positionAddress: position.toBase58(),
       lpTokenAmount: Number(q64ToDecimal(liquidity).toString()),
       baseTokenAmount: toUi(wq.outAmountA, tokenADecimal),
       quoteTokenAmount: toUi(wq.outAmountB, tokenBDecimal),
+      baseFeeAmount: toUi(feeTokenA, tokenADecimal),
+      quoteFeeAmount: toUi(feeTokenB, tokenBDecimal),
     });
   }
 
@@ -70,6 +79,8 @@ export async function getPositionInfo(
     lpTokenAmount: Number(q64ToDecimal(totalLiquidity).toString()),
     baseTokenAmount: toUi(baseRaw, tokenADecimal),
     quoteTokenAmount: toUi(quoteRaw, tokenBDecimal),
+    baseFeeAmount: toUi(baseFeeRaw, tokenADecimal),
+    quoteFeeAmount: toUi(quoteFeeRaw, tokenBDecimal),
     price,
     positions: breakdown,
   };

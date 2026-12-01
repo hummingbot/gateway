@@ -1,9 +1,10 @@
 import { Contract } from '@ethersproject/contracts';
 import { Token } from '@pancakeswap/sdk';
-import { FeeAmount, Pool as V3Pool } from '@pancakeswap/v3-sdk';
+import { FeeAmount, Pool as V3Pool, Position } from '@pancakeswap/v3-sdk';
 import { FastifyInstance } from 'fastify';
 
 import { Ethereum } from '../../chains/ethereum/ethereum';
+import { httpErrors } from '../../services/error-handler';
 import { logger } from '../../services/logger';
 
 import { Pancakeswap } from './pancakeswap';
@@ -295,4 +296,42 @@ export async function getPancakeswapPoolInfo(
   }
 
   return getV3PoolInfo(poolAddress, network);
+}
+
+/**
+ * The V3 position that the given raw token amounts fund, at the pool's current price.
+ *
+ * With one amount given, the other side is whatever that amount needs, the way quote-liquidity
+ * works it out. `Position.fromAmounts` with a zero on one side gives an in-range position zero
+ * liquidity, which the position manager refuses (ZERO_LIQUIDITY) (#757).
+ */
+export function v3PositionFromAmounts(
+  pool: V3Pool,
+  tickLower: number,
+  tickUpper: number,
+  amount0: bigint,
+  amount1: bigint,
+): Position {
+  const has0 = amount0 > 0n;
+  const has1 = amount1 > 0n;
+  if (!has0 && !has1) {
+    throw httpErrors.badRequest('Either base or quote token amount must be provided');
+  }
+  // A range above the current price takes only token0 and one below it only token1. Given only
+  // the other token, the SDK sizes the position as if the missing side were unlimited.
+  const noLiquidity = httpErrors.badRequest(
+    `The amounts given add no liquidity in this range: a range above the current price takes only ` +
+      `${pool.token0.symbol}, a range below it takes only ${pool.token1.symbol}.`,
+  );
+  if (!has0 && pool.tickCurrent < tickLower) throw noLiquidity;
+  if (!has1 && pool.tickCurrent >= tickUpper) throw noLiquidity;
+
+  const position =
+    has0 && has1
+      ? Position.fromAmounts({ pool, tickLower, tickUpper, amount0, amount1, useFullPrecision: true })
+      : has0
+        ? Position.fromAmount0({ pool, tickLower, tickUpper, amount0, useFullPrecision: true })
+        : Position.fromAmount1({ pool, tickLower, tickUpper, amount1 });
+  if (position.liquidity === 0n) throw noLiquidity;
+  return position;
 }

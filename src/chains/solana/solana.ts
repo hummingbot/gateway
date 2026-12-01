@@ -15,12 +15,14 @@ import {
   Connection,
   ConnectionConfig,
   Keypair,
+  LAMPORTS_PER_SOL,
   PublicKey,
   ComputeBudgetProgram,
   MessageV0,
   SendOptions,
   SendTransactionError,
   Signer,
+  SimulatedTransactionResponse,
   Transaction,
   TransactionResponse,
   VersionedTransaction,
@@ -86,7 +88,6 @@ export const SEND_OPTIONS: SendOptions = { skipPreflight: false, preflightCommit
  * maxRetries 0 the RPC sends it to the leader once; a dropped send is not retried.
  */
 export const REBROADCAST_INTERVAL_MS = 2000;
-const LAMPORT_TO_SOL = 1 / Math.pow(10, 9);
 
 // Interface for token account data
 interface TokenAccount {
@@ -787,7 +788,7 @@ export class Solana {
   private async getSolBalance(publicKey: PublicKey): Promise<number> {
     try {
       const solBalance = await this.connection.getBalance(publicKey);
-      return solBalance * LAMPORT_TO_SOL;
+      return solBalance / LAMPORTS_PER_SOL;
     } catch (error) {
       logger.error(`Error fetching SOL balance: ${error.message}`);
 
@@ -1103,7 +1104,7 @@ export class Solana {
 
     // Add base fee (in lamports) and convert total to SOL
     const totalLamports = BASE_FEE + priorityFee;
-    const gasCost = totalLamports * LAMPORT_TO_SOL;
+    const gasCost = totalLamports / LAMPORTS_PER_SOL;
 
     return gasCost;
   }
@@ -1214,7 +1215,7 @@ export class Solana {
     // meta.fee is the TOTAL fee paid (already includes base fee + priority fee)
     // Solana RPC returns the complete fee in this field
     const totalFeeLamports = txData.meta.fee || 0;
-    const totalFee = totalFeeLamports * LAMPORT_TO_SOL;
+    const totalFee = totalFeeLamports / LAMPORTS_PER_SOL;
 
     logger.info(`Transaction fee: ${totalFeeLamports} lamports (${totalFee.toFixed(9)} SOL)`);
 
@@ -1245,51 +1246,23 @@ export class Solana {
     throw httpErrors.simulationFailed(detail);
   }
 
+  /**
+   * Add the compute budget to a transaction already simulated by
+   * sendAndConfirmTransactionForWallet, sign it with local keypairs, send it and wait for
+   * confirmation. `computeUnitsToUse` is the limit sized from that simulation.
+   */
   public async sendAndConfirmTransaction(
     tx: Transaction | VersionedTransaction,
-    signers: Signer[] = [],
+    signers: Signer[],
+    computeUnitsToUse: number,
     priorityFeePerCU?: number,
   ): Promise<{ signature: string; fee: number }> {
     // Use provided priority fee or estimate it
     const currentPriorityFee = priorityFeePerCU ?? (await this.estimateGasPrice());
 
-    // Always simulate transaction to get actual compute units
-    let computeUnitsToUse = this.config.defaultComputeUnits;
-    let simulationResult: { err: unknown; logs?: string[] | null; unitsConsumed?: number } | undefined;
-    try {
-      if (tx instanceof Transaction) {
-        // For regular transactions, simulate with the Transaction object
-        const result = await this.connection.simulateTransaction(tx);
-        simulationResult = result.value;
-      } else {
-        // For versioned transactions, use the config object
-        const result = await this.connection.simulateTransaction(tx, {
-          replaceRecentBlockhash: true,
-          sigVerify: false,
-        });
-        simulationResult = result.value;
-      }
-    } catch (error) {
-      logger.warn(`Failed to simulate for compute units: ${error.message}, using default`);
-    }
-
-    if (simulationResult) {
-      Solana.throwIfSimulationReturnedError(simulationResult);
-      if (simulationResult.unitsConsumed) {
-        // Add 10% margin for safety, plus what the compute-budget instructions cost
-        computeUnitsToUse = Math.ceil(simulationResult.unitsConsumed * 1.1) + COMPUTE_BUDGET_OVERHEAD_UNITS;
-        logger.info(
-          `Simulation consumed ${simulationResult.unitsConsumed} units, using ${computeUnitsToUse} ` +
-            `with 10% margin and ${COMPUTE_BUDGET_OVERHEAD_UNITS} for the compute budget`,
-        );
-      } else {
-        logger.warn('Simulation did not return units consumed, using default');
-      }
-    }
-
     const basePriorityFeeLamports = currentPriorityFee * computeUnitsToUse;
     logger.info(
-      `Sending transaction with ${currentPriorityFee} lamports/CU priority fee and total priority fee of ${(basePriorityFeeLamports * LAMPORT_TO_SOL).toFixed(6)} SOL`,
+      `Sending transaction with ${currentPriorityFee} lamports/CU priority fee and total priority fee of ${(basePriorityFeeLamports / LAMPORTS_PER_SOL).toFixed(6)} SOL`,
     );
 
     // Prepare transaction with compute budget
@@ -1409,35 +1382,30 @@ export class Solana {
     // Pre-flight simulate here (once, for every connector) so callers get a clear error
     // instead of a failed on-chain send; this is why connectors no longer simulate
     // themselves.
-    await this.simulateWithErrorHandling(tx);
+    // Its units consumed size the compute-unit limit: a 10% margin, plus what the
+    // compute-budget instructions added below cost themselves.
+    const unitsConsumed = await this.simulateWithErrorHandling(tx);
+    const computeUnitsToUse = Math.ceil(unitsConsumed * 1.1) + COMPUTE_BUDGET_OVERHEAD_UNITS;
+    logger.info(
+      `Simulation consumed ${unitsConsumed} units, using ${computeUnitsToUse} ` +
+        `with 10% margin and ${COMPUTE_BUDGET_OVERHEAD_UNITS} for the compute budget`,
+    );
 
     const { wallet, walletType } = await this.prepareWallet(address);
 
     // Local wallets sign in-process: reuse the standard path (keypair + extras).
     if (walletType === 'local') {
-      return this.sendAndConfirmTransaction(tx, [wallet as Keypair, ...extraSigners], priorityFeePerCU);
+      return this.sendAndConfirmTransaction(
+        tx,
+        [wallet as Keypair, ...extraSigners],
+        computeUnitsToUse,
+        priorityFeePerCU,
+      );
     }
 
     // External wallets (hardware/Ledger): add the compute budget and sign any extra
     // keypairs, then sign the fee payer externally.
     const currentPriorityFee = priorityFeePerCU ?? (await this.estimateGasPrice());
-    let computeUnitsToUse = this.config.defaultComputeUnits;
-    let simulationResult: { err: unknown; logs?: string[] | null; unitsConsumed?: number } | undefined;
-    try {
-      const sim =
-        tx instanceof VersionedTransaction
-          ? await this.connection.simulateTransaction(tx, { replaceRecentBlockhash: true, sigVerify: false })
-          : await this.connection.simulateTransaction(tx);
-      simulationResult = sim.value;
-    } catch (error) {
-      logger.warn(`Failed to simulate for compute units: ${(error as Error).message}, using default`);
-    }
-    if (simulationResult) {
-      Solana.throwIfSimulationReturnedError(simulationResult);
-      computeUnitsToUse = simulationResult.unitsConsumed
-        ? Math.ceil(simulationResult.unitsConsumed * 1.1) + COMPUTE_BUDGET_OVERHEAD_UNITS
-        : this.config.defaultComputeUnits;
-    }
 
     let prepared: Transaction | VersionedTransaction;
     if (tx instanceof VersionedTransaction) {
@@ -2014,8 +1982,10 @@ export class Solana {
         // twice. Selling SOL previously overstated amountIn by the fee and understated
         // realized price; collecting SOL-denominated fees understated the amount.
         const lamportChange = postBalances[accountIndex] - preBalances[accountIndex];
-        const solChange = lamportChange * LAMPORT_TO_SOL;
-        return accountIndex === 0 ? solChange + fee : solChange;
+        // Add the fee back in whole lamports, then divide once: adding two already-divided
+        // SOL values would bring the float noise back.
+        const feeLamports = accountIndex === 0 ? txDetails.meta?.fee || 0 : 0;
+        return (lamportChange + feeLamports) / LAMPORTS_PER_SOL;
       } else {
         // Token mint address provided - get SPL token balance change
         const preBalance =
@@ -2135,12 +2105,21 @@ export class Solana {
     return chainConfig.defaultWallet;
   }
 
-  public async simulateTransaction(transaction: VersionedTransaction | Transaction) {
+  /** Simulate a transaction and return the compute units it consumed. */
+  public async simulateTransaction(transaction: VersionedTransaction | Transaction): Promise<number> {
+    // The node did not answer: nothing is known about the transaction, so it is not sent,
+    // and the caller can retry.
+    const nodeDidNotAnswer = (error: unknown): never => {
+      throw httpErrors.serviceUnavailable(
+        `Could not simulate the transaction, so it was not sent: ${(error as Error).message}`,
+      );
+    };
     try {
       if (!(transaction instanceof VersionedTransaction)) {
         // Convert regular Transaction to VersionedTransaction for simulation
-        const { blockhash } = await this.connection.getLatestBlockhash();
-        transaction.recentBlockhash = transaction.recentBlockhash || blockhash;
+        if (!transaction.recentBlockhash) {
+          transaction.recentBlockhash = (await this.connection.getLatestBlockhash().catch(nodeDidNotAnswer)).blockhash;
+        }
         transaction.feePayer = transaction.feePayer || transaction.signatures[0]?.publicKey || null;
 
         // Convert to VersionedTransaction
@@ -2156,12 +2135,17 @@ export class Solana {
       }
 
       // Now handle all as VersionedTransaction
-      const { value: simulatedTransactionResponse } = await this.connection.simulateTransaction(transaction, {
-        replaceRecentBlockhash: false,
-        commitment: 'confirmed',
-        accounts: { encoding: 'base64', addresses: [] },
-        sigVerify: false,
-      });
+      let simulatedTransactionResponse: SimulatedTransactionResponse;
+      try {
+        ({ value: simulatedTransactionResponse } = await this.connection.simulateTransaction(transaction, {
+          replaceRecentBlockhash: false,
+          commitment: 'confirmed',
+          accounts: { encoding: 'base64', addresses: [] },
+          sigVerify: false,
+        }));
+      } catch (error) {
+        nodeDidNotAnswer(error);
+      }
 
       logger.info('Simulation Result:', {
         unitsConsumed: simulatedTransactionResponse.unitsConsumed,
@@ -2176,6 +2160,14 @@ export class Solana {
 
         throw new Error(errorMessage);
       }
+
+      // The compute-unit limit is sized from this figure: never guess one.
+      if (typeof simulatedTransactionResponse.unitsConsumed !== 'number') {
+        throw httpErrors.serviceUnavailable(
+          'The node simulated the transaction but did not report the compute units it used, so it was not sent',
+        );
+      }
+      return simulatedTransactionResponse.unitsConsumed;
     } catch (error) {
       if (error instanceof Error) {
         logger.error(`Transaction simulation failed: ${error.message}`);
@@ -2190,10 +2182,13 @@ export class Solana {
    * @param transaction Transaction to simulate
    * @returns Promise that resolves if simulation succeeds, throws descriptive error otherwise
    */
-  public async simulateWithErrorHandling(transaction: VersionedTransaction | Transaction): Promise<void> {
+  public async simulateWithErrorHandling(transaction: VersionedTransaction | Transaction): Promise<number> {
     try {
-      await this.simulateTransaction(transaction);
+      return await this.simulateTransaction(transaction);
     } catch (simulationError: any) {
+      // Already classified, e.g. the node did not answer (503): pass it on as it is.
+      if (simulationError?.statusCode) throw simulationError;
+
       const errorMessage = simulationError?.message || '';
 
       // Import error helpers and parser

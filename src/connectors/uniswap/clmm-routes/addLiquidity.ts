@@ -1,6 +1,6 @@
 import { Contract } from '@ethersproject/contracts';
 import { CurrencyAmount, Percent } from '@uniswap/sdk-core';
-import { Position, NonfungiblePositionManager, computePoolAddress } from '@uniswap/v3-sdk';
+import { NonfungiblePositionManager, computePoolAddress } from '@uniswap/v3-sdk';
 import { BigNumber } from 'ethers';
 import JSBI from 'jsbi';
 
@@ -9,10 +9,11 @@ import { TransactionStatus } from '../../../schemas/chain-schema';
 import { AddLiquidityResponseType } from '../../../schemas/clmm-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { toRawAmount } from '../../../services/raw-amount';
+import { positionManagerCall } from '../../clmm-v3-utils';
 import { Uniswap } from '../uniswap';
 import { UniswapConfig } from '../uniswap.config';
 import { getUniswapV3NftManagerAddress, POSITION_MANAGER_ABI, getUniswapV3FactoryAddress } from '../uniswap.contracts';
-import { formatTokenAmount } from '../uniswap.utils';
+import { formatTokenAmount, v3PositionFromAmounts } from '../uniswap.utils';
 
 // Default gas limit for CLMM add liquidity operations
 const CLMM_ADD_LIQUIDITY_GAS_LIMIT = 600000;
@@ -31,10 +32,6 @@ export async function addLiquidity(
 
   const uniswap = await Uniswap.getInstance(network);
   const ethereum = await Ethereum.getInstance(network);
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) {
-    throw httpErrors.badRequest('Wallet not found');
-  }
 
   const positionManagerAddress = getUniswapV3NftManagerAddress(network);
   const positionManager = new Contract(positionManagerAddress, POSITION_MANAGER_ABI, ethereum.provider);
@@ -63,38 +60,21 @@ export async function addLiquidity(
 
   const slippageTolerance = new Percent(Math.floor(slippagePct * 100), 10000);
 
-  const baseTokenSymbol = token0.symbol === 'WETH' ? token0.symbol : token1.symbol;
-  const isBaseToken0 = token0.symbol === baseTokenSymbol;
+  // token0 is base and token1 quote, as pool-info and position-info name them for this pool
+  let token0Amount = CurrencyAmount.fromRawAmount(
+    token0,
+    baseTokenAmount !== undefined ? JSBI.BigInt(toRawAmount(baseTokenAmount, token0.decimals)) : 0,
+  );
+  let token1Amount = CurrencyAmount.fromRawAmount(
+    token1,
+    quoteTokenAmount !== undefined ? JSBI.BigInt(toRawAmount(quoteTokenAmount, token1.decimals)) : 0,
+  );
 
-  let token0Amount = CurrencyAmount.fromRawAmount(token0, 0);
-  let token1Amount = CurrencyAmount.fromRawAmount(token1, 0);
-
-  if (baseTokenAmount !== undefined) {
-    const baseAmountRaw = toRawAmount(baseTokenAmount, isBaseToken0 ? token0.decimals : token1.decimals);
-    if (isBaseToken0) {
-      token0Amount = CurrencyAmount.fromRawAmount(token0, JSBI.BigInt(baseAmountRaw));
-    } else {
-      token1Amount = CurrencyAmount.fromRawAmount(token1, JSBI.BigInt(baseAmountRaw));
-    }
-  }
-
-  if (quoteTokenAmount !== undefined) {
-    const quoteAmountRaw = toRawAmount(quoteTokenAmount, isBaseToken0 ? token1.decimals : token0.decimals);
-    if (isBaseToken0) {
-      token1Amount = CurrencyAmount.fromRawAmount(token1, JSBI.BigInt(quoteAmountRaw));
-    } else {
-      token0Amount = CurrencyAmount.fromRawAmount(token0, JSBI.BigInt(quoteAmountRaw));
-    }
-  }
-
-  const newPosition = Position.fromAmounts({
-    pool,
-    tickLower,
-    tickUpper,
-    amount0: token0Amount.quotient,
-    amount1: token1Amount.quotient,
-    useFullPrecision: true,
-  });
+  // One amount given: the position takes the other side from it, as quote-liquidity does (#757)
+  const newPosition = v3PositionFromAmounts(pool, tickLower, tickUpper, token0Amount.quotient, token1Amount.quotient);
+  // the allowance has to cover what the position manager is told to pull, not what was given
+  token0Amount = CurrencyAmount.fromRawAmount(token0, newPosition.mintAmounts.amount0);
+  token1Amount = CurrencyAmount.fromRawAmount(token1, newPosition.mintAmounts.amount1);
 
   const increaseLiquidityOptions = {
     tokenId: positionAddress,
@@ -106,10 +86,10 @@ export async function addLiquidity(
 
   // Check allowances
   if (!token0Amount.equalTo(0) && token0.symbol !== 'WETH') {
-    const token0Contract = ethereum.getContract(token0.address, wallet);
-    const allowance0 = await ethereum.getERC20Allowance(
+    const token0Contract = ethereum.getContract(token0.address, ethereum.provider);
+    const allowance0 = await ethereum.getERC20AllowanceByAddress(
       token0Contract,
-      wallet,
+      walletAddress,
       positionManagerAddress,
       token0.decimals,
     );
@@ -124,10 +104,10 @@ export async function addLiquidity(
   }
 
   if (!token1Amount.equalTo(0) && token1.symbol !== 'WETH') {
-    const token1Contract = ethereum.getContract(token1.address, wallet);
-    const allowance1 = await ethereum.getERC20Allowance(
+    const token1Contract = ethereum.getContract(token1.address, ethereum.provider);
+    const allowance1 = await ethereum.getERC20AllowanceByAddress(
       token1Contract,
-      wallet,
+      walletAddress,
       positionManagerAddress,
       token1.decimals,
     );
@@ -141,23 +121,16 @@ export async function addLiquidity(
     }
   }
 
-  const positionManagerWithSigner = new Contract(
-    positionManagerAddress,
-    [
-      {
-        inputs: [{ internalType: 'bytes[]', name: 'data', type: 'bytes[]' }],
-        name: 'multicall',
-        outputs: [{ internalType: 'bytes[]', name: 'results', type: 'bytes[]' }],
-        stateMutability: 'payable',
-        type: 'function',
-      },
-    ],
-    wallet,
+  const tx = await ethereum.sendTransactionForWallet(
+    walletAddress,
+    positionManagerCall(
+      positionManagerAddress,
+      calldata,
+      value,
+      CLMM_ADD_LIQUIDITY_GAS_LIMIT,
+      `add liquidity to position ${positionAddress}`,
+    ),
   );
-
-  const txParams = await ethereum.prepareGasOptions(undefined, CLMM_ADD_LIQUIDITY_GAS_LIMIT);
-  txParams.value = BigNumber.from(value.toString());
-  const tx = await positionManagerWithSigner.multicall([calldata], txParams);
   const outcome = await ethereum.handleTransactionConfirmation(tx);
   if (!outcome.confirmed) {
     // Still pending — the mint amounts below were computed before sending and have not moved.
@@ -167,17 +140,14 @@ export async function addLiquidity(
   const actualToken0Amount = formatTokenAmount(newPosition.mintAmounts.amount0.toString(), token0.decimals);
   const actualToken1Amount = formatTokenAmount(newPosition.mintAmounts.amount1.toString(), token1.decimals);
 
-  const actualBaseAmount = isBaseToken0 ? actualToken0Amount : actualToken1Amount;
-  const actualQuoteAmount = isBaseToken0 ? actualToken1Amount : actualToken0Amount;
-
   return {
     signature: outcome.signature,
     status: TransactionStatus.CONFIRMED,
     data: {
       poolAddress,
       fee: outcome.fee,
-      baseTokenAmountAdded: actualBaseAmount,
-      quoteTokenAmountAdded: actualQuoteAmount,
+      baseTokenAmountAdded: actualToken0Amount,
+      quoteTokenAmountAdded: actualToken1Amount,
     },
   };
 }

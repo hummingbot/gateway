@@ -283,6 +283,16 @@
           "quoteTokenAmount": {
             "format": "decimal",
             "type": "string"
+          },
+          "baseFeeAmount": {
+            "format": "decimal",
+            "description": "Unclaimed trading fees in the base token",
+            "type": "string"
+          },
+          "quoteFeeAmount": {
+            "format": "decimal",
+            "description": "Unclaimed trading fees in the quote token",
+            "type": "string"
           }
         },
         "required": [
@@ -321,6 +331,16 @@
           },
           "price": {
             "format": "decimal",
+            "type": "string"
+          },
+          "baseFeeAmount": {
+            "format": "decimal",
+            "description": "Unclaimed trading fees in the base token",
+            "type": "string"
+          },
+          "quoteFeeAmount": {
+            "format": "decimal",
+            "description": "Unclaimed trading fees in the quote token",
             "type": "string"
           },
           "positions": {

@@ -60,19 +60,11 @@ export async function getPositionInfo(
   const token0Amount = formatTokenAmount(position.amount0.quotient.toString(), token0.decimals);
   const token1Amount = formatTokenAmount(position.amount1.quotient.toString(), token1.decimals);
 
-  const isBaseToken0 =
-    token0.symbol === 'WETH' ||
-    (token1.symbol !== 'WETH' && token0.address.toLowerCase() < token1.address.toLowerCase());
-
-  const [baseTokenAddress, quoteTokenAddress] = isBaseToken0
-    ? [token0.address, token1.address]
-    : [token1.address, token0.address];
-
-  const [baseTokenAmount, quoteTokenAmount] = isBaseToken0
-    ? [token0Amount, token1Amount]
-    : [token1Amount, token0Amount];
-
-  const [baseFeeAmount, quoteFeeAmount] = isBaseToken0 ? [feeAmount0, feeAmount1] : [feeAmount1, feeAmount0];
+  // token0 is base and token1 quote, the orientation pool-info gives the same pool, so the
+  // price and range above (token1 per token0) are quote per base and agree with pool-info.
+  const [baseTokenAddress, quoteTokenAddress] = [token0.address, token1.address];
+  const [baseTokenAmount, quoteTokenAmount] = [token0Amount, token1Amount];
+  const [baseFeeAmount, quoteFeeAmount] = [feeAmount0, feeAmount1];
 
   const poolAddress = computePoolAddress({
     deployerAddress: getPancakeswapV3PoolDeployerAddress(network),

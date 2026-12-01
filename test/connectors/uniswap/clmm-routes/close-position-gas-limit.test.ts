@@ -50,9 +50,18 @@ const primeMocks = (estimate: () => Promise<BigNumber>) => {
     getV3Pool: jest.fn().mockResolvedValue(pool),
   });
 
+  const estimateGas = jest.fn((_tx: any) => estimate());
+  const signTransaction = jest.fn(async (_tx: any) => '0xsigned');
   const ethereum: any = {
-    provider: {},
-    getWallet: jest.fn().mockResolvedValue({ address: mockWallet }),
+    chainId: 8453,
+    nativeTokenSymbol: 'ETH',
+    provider: {
+      estimateGas,
+      getTransactionCount: jest.fn().mockResolvedValue(7),
+      sendTransaction: jest.fn().mockResolvedValue({ hash: txHash, nonce: 7 }),
+    },
+    isHardwareWallet: jest.fn().mockResolvedValue(false),
+    getWallet: jest.fn().mockResolvedValue({ address: mockWallet, signTransaction }),
     prepareGasOptions: jest.fn(async (_gasPrice: number | undefined, gasLimit: number) => ({ gasLimit })),
     handleTransactionExecution: jest.fn().mockResolvedValue({
       status: 1,
@@ -62,13 +71,18 @@ const primeMocks = (estimate: () => Promise<BigNumber>) => {
       effectiveGasPrice: BigNumber.from('1000000000'),
     }),
   };
-  ethereum.handleTransactionConfirmation = RealEthereum.prototype.handleTransactionConfirmation.bind(ethereum);
-  ethereum.gasLimitWithMargin = RealEthereum.prototype.gasLimitWithMargin.bind(ethereum);
+  // The real send path and confirmation gate, bound to the stubbed instance.
+  for (const method of [
+    'handleTransactionConfirmation',
+    'sendTransactionForWallet',
+    'txGasLimitWithMargin',
+    'broadcastSignedTransaction',
+  ]) {
+    ethereum[method] = RealEthereum.prototype[method].bind(ethereum);
+  }
   (Ethereum.getInstance as jest.Mock).mockResolvedValue(ethereum);
   (Ethereum.getWalletAddressExample as jest.Mock).mockResolvedValue(mockWallet);
 
-  const estimateGas = { multicall: jest.fn((..._args: any[]) => estimate()) };
-  const multicall = jest.fn().mockResolvedValue({ hash: txHash });
   const { Contract } = require('@ethersproject/contracts');
   (Contract as jest.Mock).mockImplementation(() => ({
     positions: jest.fn().mockResolvedValue({
@@ -81,11 +95,9 @@ const primeMocks = (estimate: () => Promise<BigNumber>) => {
       tokensOwed0: BigNumber.from('1000000000000000'),
       tokensOwed1: BigNumber.from('2000000'),
     }),
-    estimateGas,
-    multicall,
   }));
 
-  return { ethereum, estimateGas, multicall };
+  return { ethereum, estimateGas, signTransaction };
 };
 
 const close = (server: any) =>
@@ -114,39 +126,40 @@ describe('POST /close (Uniswap V3 CLMM) — gas limit', () => {
   });
 
   it('estimates the very multicall it sends and forwards the estimate with its margin', async () => {
-    const { ethereum, estimateGas, multicall } = primeMocks(async () => BigNumber.from(600000));
+    const { ethereum, estimateGas, signTransaction } = primeMocks(async () => BigNumber.from(600000));
 
     const response = await close(server);
 
     expect(response.statusCode).toBe(200);
     expect(parseWire(response.body).signature).toBe(txHash);
 
-    // one estimate, one send, for the same calldata and the same value
-    expect(estimateGas.multicall).toHaveBeenCalledTimes(1);
-    expect(multicall).toHaveBeenCalledTimes(1);
-    const [estimatedCalldata, estimateOverrides] = estimateGas.multicall.mock.calls[0] as any[];
-    const [sentCalldata, sentParams] = multicall.mock.calls[0] as any[];
-    expect(estimatedCalldata).toEqual(sentCalldata);
-    expect(estimatedCalldata).toHaveLength(1);
-    expect(sentParams.value.toString()).toBe(estimateOverrides.value.toString());
+    // one estimate, one signature, for the same call from the same wallet
+    expect(estimateGas).toHaveBeenCalledTimes(1);
+    expect(signTransaction).toHaveBeenCalledTimes(1);
+    const [estimated] = estimateGas.mock.calls[0];
+    const [signed] = signTransaction.mock.calls[0];
+    expect(estimated.from).toBe(mockWallet);
+    expect(estimated.to).toBe(signed.to);
+    expect(estimated.data).toBe(signed.data);
+    expect(estimated.value.toString()).toBe(signed.value.toString());
 
     // 600k + 25% reaches prepareGasOptions and the transaction
     expect(ethereum.prepareGasOptions).toHaveBeenCalledWith(undefined, 750000);
-    expect(sentParams.gasLimit).toBe(750000);
+    expect(signed.gasLimit).toBe(750000);
   });
 
   it('keeps the fixed 400k when the estimate is lower', async () => {
-    const { ethereum, multicall } = primeMocks(async () => BigNumber.from(250000));
+    const { ethereum, signTransaction } = primeMocks(async () => BigNumber.from(250000));
 
     const response = await close(server);
 
     expect(response.statusCode).toBe(200);
     expect(ethereum.prepareGasOptions).toHaveBeenCalledWith(undefined, FIXED_CLOSE_GAS_LIMIT);
-    expect(multicall.mock.calls[0][1].gasLimit).toBe(FIXED_CLOSE_GAS_LIMIT);
+    expect(signTransaction.mock.calls[0][0].gasLimit).toBe(FIXED_CLOSE_GAS_LIMIT);
   });
 
   it('refuses the close, with the reason, and sends nothing when the estimate fails', async () => {
-    const { ethereum, multicall } = primeMocks(async () => {
+    const { ethereum, signTransaction } = primeMocks(async () => {
       throw Object.assign(new Error('cannot estimate gas'), {
         code: 'UNPREDICTABLE_GAS_LIMIT',
         reason: 'execution reverted: Not approved',
@@ -158,6 +171,6 @@ describe('POST /close (Uniswap V3 CLMM) — gas limit', () => {
     expect(response.statusCode).toBe(400);
     expect(parseWire(response.body).message).toContain('execution reverted: Not approved');
     expect(ethereum.prepareGasOptions).not.toHaveBeenCalled();
-    expect(multicall).not.toHaveBeenCalled();
+    expect(signTransaction).not.toHaveBeenCalled();
   });
 });

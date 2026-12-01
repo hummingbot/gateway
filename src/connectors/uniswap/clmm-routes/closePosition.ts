@@ -1,13 +1,13 @@
 import { Contract } from '@ethersproject/contracts';
 import { Percent, CurrencyAmount } from '@uniswap/sdk-core';
 import { NonfungiblePositionManager, Position, computePoolAddress } from '@uniswap/v3-sdk';
-import { BigNumber } from 'ethers';
 import JSBI from 'jsbi';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { TransactionStatus } from '../../../schemas/chain-schema';
 import { ClosePositionResponseType } from '../../../schemas/clmm-schema';
 import { httpErrors } from '../../../services/error-handler';
+import { positionManagerCall } from '../../clmm-v3-utils';
 import { slippageBasisPoints } from '../../evm-slippage';
 import { Uniswap } from '../uniswap';
 import { UniswapConfig } from '../uniswap.config';
@@ -31,12 +31,6 @@ export async function closePosition(
   // Get Uniswap and Ethereum instances
   const uniswap = await Uniswap.getInstance(network);
   const ethereum = await Ethereum.getInstance(network);
-
-  // Get the wallet
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) {
-    throw httpErrors.badRequest('Wallet not found');
-  }
 
   // Get position manager address
   const positionManagerAddress = getUniswapV3NftManagerAddress(network);
@@ -70,11 +64,6 @@ export async function closePosition(
     tokenB: token1,
     fee: position.fee,
   });
-
-  // Determine base and quote tokens - WETH or lower address is base
-  const isBaseToken0 =
-    token0.symbol === 'WETH' ||
-    (token1.symbol !== 'WETH' && token0.address.toLowerCase() < token1.address.toLowerCase());
 
   // Get current liquidity
   const currentLiquidity = position.liquidity;
@@ -139,36 +128,19 @@ export async function closePosition(
   // Get the calldata using the SDK
   const { calldata, value } = NonfungiblePositionManager.removeCallParameters(positionSDK, removeParams);
 
-  // Initialize position manager with multicall interface
-  const positionManagerWithSigner = new Contract(
-    positionManagerAddress,
-    [
-      {
-        inputs: [{ internalType: 'bytes[]', name: 'data', type: 'bytes[]' }],
-        name: 'multicall',
-        outputs: [{ internalType: 'bytes[]', name: 'results', type: 'bytes[]' }],
-        stateMutability: 'payable',
-        type: 'function',
-      },
-    ],
-    wallet,
-  );
-
   // Execute the transaction to remove liquidity and burn the position. The fixed limit is a
   // floor: a close that collects on both sides and burns the token can need more (#629). A
   // close the node cannot estimate is refused here, before any fee is paid.
-  const txValue = BigNumber.from(value.toString());
-  const gasLimit = await ethereum.gasLimitWithMargin(
-    positionManagerWithSigner,
-    'multicall',
-    [[calldata]],
-    { value: txValue },
-    CLMM_CLOSE_POSITION_GAS_LIMIT,
+  const tx = await ethereum.sendTransactionForWallet(
+    walletAddress,
+    positionManagerCall(
+      positionManagerAddress,
+      calldata,
+      value,
+      CLMM_CLOSE_POSITION_GAS_LIMIT,
+      `close position ${positionAddress}`,
+    ),
   );
-  const txParams = await ethereum.prepareGasOptions(undefined, gasLimit);
-  txParams.value = txValue;
-
-  const tx = await positionManagerWithSigner.multicall([calldata], txParams);
 
   // Wait for transaction confirmation
   const outcome = await ethereum.handleTransactionConfirmation(tx);
@@ -185,12 +157,12 @@ export async function closePosition(
   const token0FeeAmount = formatTokenAmount(feeAmount0.toString(), token0.decimals);
   const token1FeeAmount = formatTokenAmount(feeAmount1.toString(), token1.decimals);
 
-  // Map back to base and quote amounts
-  const baseTokenAmountRemoved = isBaseToken0 ? token0AmountRemoved : token1AmountRemoved;
-  const quoteTokenAmountRemoved = isBaseToken0 ? token1AmountRemoved : token0AmountRemoved;
+  // token0 is base and token1 quote, as pool-info and position-info name them for this pool.
+  const baseTokenAmountRemoved = token0AmountRemoved;
+  const quoteTokenAmountRemoved = token1AmountRemoved;
 
-  const baseFeeAmountCollected = isBaseToken0 ? token0FeeAmount : token1FeeAmount;
-  const quoteFeeAmountCollected = isBaseToken0 ? token1FeeAmount : token0FeeAmount;
+  const baseFeeAmountCollected = token0FeeAmount;
+  const quoteFeeAmountCollected = token1FeeAmount;
 
   // In Ethereum there's no position rent to refund, but we include it for API compatibility
   const positionRentRefunded = 0;

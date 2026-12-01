@@ -83,6 +83,7 @@ const primeMocks = (logs: any[]) => {
       allowance: jest.fn().mockResolvedValue(utils.parseUnits('1000000000', USDC.decimals)),
     })),
     prepareGasOptions: jest.fn().mockResolvedValue({}),
+    sendTransactionForWallet: jest.fn().mockResolvedValue({ hash: TX_HASH, nonce: 1 }),
     handleTransactionConfirmation: jest.fn().mockResolvedValue({
       confirmed: true,
       signature: TX_HASH,

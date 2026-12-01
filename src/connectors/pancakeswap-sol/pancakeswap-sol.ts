@@ -1,4 +1,4 @@
-import { Program, AnchorProvider, Wallet } from '@coral-xyz/anchor';
+import { AnchorProvider, BorshCoder, Program, Wallet } from '@coral-xyz/anchor';
 import { Keypair, PublicKey } from '@solana/web3.js';
 import BN from 'bn.js';
 
@@ -62,7 +62,7 @@ export class PancakeswapSol {
     return new Program(clmmIdl as any, provider);
   }
 
-  /** Get CLMM pool info from RPC using manual decoding */
+  /** Get CLMM pool info from RPC */
   async getClmmPoolInfo(poolAddress: string): Promise<ClmmPoolInfo> {
     try {
       const poolPubkey = new PublicKey(poolAddress);
@@ -78,143 +78,32 @@ export class PancakeswapSol {
         throw new Error(`Pool is not owned by PancakeSwap CLMM program. Owner: ${accountInfo.owner.toString()}`);
       }
 
-      const data = accountInfo.data;
+      // Decoded with the program's own IDL rather than by counting bytes. The hand-counted
+      // layout this replaced missed two u16 paddings after tick_current, so every field from
+      // fee_growth_global_0_x64 on was read 4 bytes early: the fee growth inside an in-range
+      // position came out as garbage and position-info reported billions in fees (#753).
+      // Out-of-range positions read correctly only because their fee growth inside cancels
+      // the global term out.
+      const pool: any = new BorshCoder(clmmIdl as any).accounts.decode('PoolState', accountInfo.data);
+      const u128 = (value: BN): bigint => BigInt(value.toString());
 
-      /**
-       * Manual decoding of PancakeSwap Solana CLMM PoolState struct
-       *
-       * Struct layout (from PancakeSwap Solana CLMM program):
-       * Offset | Size  | Field              | Type    | Description
-       * -------|-------|--------------------|---------|---------------------------------
-       * 0      | 8     | discriminator      | [u8; 8] | Anchor discriminator
-       * 8      | 1     | bump               | u8      | PDA bump seed
-       * 9      | 32    | amm_config         | Pubkey  | AMM config account
-       * 41     | 32    | owner              | Pubkey  | Pool owner
-       * 73     | 32    | token_mint_0       | Pubkey  | First token mint
-       * 105    | 32    | token_mint_1       | Pubkey  | Second token mint
-       * 137    | 32    | token_vault_0      | Pubkey  | First token vault
-       * 169    | 32    | token_vault_1      | Pubkey  | Second token vault
-       * 201    | 32    | observation_key    | Pubkey  | Observation account
-       * 233    | 1     | mint_decimals_0    | u8      | First token decimals
-       * 234    | 1     | mint_decimals_1    | u8      | Second token decimals
-       * 235    | 2     | tick_spacing       | u16     | Tick spacing
-       * 237    | 16    | liquidity          | u128    | Total liquidity
-       * 253    | 16    | sqrt_price_x64     | u128    | Square root price (Q64.64)
-       * 269    | 4     | tick_current       | i32     | Current tick
-       * ...    | ...   | (remaining fields) | ...     | (not parsed)
-       *
-       * Total struct size: ~508 bytes
-       */
-      // Skip discriminator (8 bytes) + bump (1 byte) = 9 bytes
-      let offset = 9;
-
-      // Read ammConfig pubkey (32 bytes)
-      const ammConfig = new PublicKey(data.slice(offset, offset + 32));
-      offset += 64; // Skip ammConfig + owner
-
-      // Read tokenMint0 (32 bytes)
-      const tokenMint0 = new PublicKey(data.slice(offset, offset + 32));
-      offset += 32;
-
-      // Read tokenMint1 (32 bytes)
-      const tokenMint1 = new PublicKey(data.slice(offset, offset + 32));
-      offset += 32;
-
-      // Read token vaults (32 bytes each)
-      const tokenVault0 = new PublicKey(data.slice(offset, offset + 32));
-      offset += 32;
-      const tokenVault1 = new PublicKey(data.slice(offset, offset + 32));
-      offset += 32;
-
-      // Skip observation key (32 bytes)
-      offset += 32;
-
-      // Read mint decimals (2 bytes)
-      const mintDecimals0 = data.readUInt8(offset);
-      const mintDecimals1 = data.readUInt8(offset + 1);
-      offset += 2;
-
-      // Read tick spacing (2 bytes)
-      const tickSpacing = data.readUInt16LE(offset);
-      offset += 2;
-
-      // Read liquidity (16 bytes, u128) - the active liquidity at the current tick,
-      // needed for the bin distribution walk
-      const liquidityBytes = data.slice(offset, offset + 16);
-      let liquidityValue = BigInt(0);
-      for (let i = 0; i < 16; i++) {
-        liquidityValue += BigInt(liquidityBytes[i]) << BigInt(i * 8);
-      }
-      offset += 16;
-
-      // Read sqrt_price_x64 (16 bytes, u128)
-      // Need to read as 16 bytes, not 8! Use slice and create BigInt from buffer
-      const sqrtPriceX64Bytes = data.slice(offset, offset + 16);
-      // Convert little-endian bytes to BigInt
-      let sqrtPriceX64Value = BigInt(0);
-      for (let i = 0; i < 16; i++) {
-        sqrtPriceX64Value += BigInt(sqrtPriceX64Bytes[i]) << BigInt(i * 8);
-      }
-      const sqrtPriceX64 = sqrtPriceX64Value;
-      offset += 16;
-
-      // Read tick_current (4 bytes, i32)
-      const tickCurrent = data.readInt32LE(offset);
-      offset += 4;
-
-      // Read fee_growth_global_0_x64 (16 bytes, u128)
-      const feeGrowthGlobal0Bytes = data.slice(offset, offset + 16);
-      let feeGrowthGlobal0 = BigInt(0);
-      for (let i = 0; i < 16; i++) {
-        feeGrowthGlobal0 += BigInt(feeGrowthGlobal0Bytes[i]) << BigInt(i * 8);
-      }
-      offset += 16;
-
-      // Read fee_growth_global_1_x64 (16 bytes, u128)
-      const feeGrowthGlobal1Bytes = data.slice(offset, offset + 16);
-      let feeGrowthGlobal1 = BigInt(0);
-      for (let i = 0; i < 16; i++) {
-        feeGrowthGlobal1 += BigInt(feeGrowthGlobal1Bytes[i]) << BigInt(i * 8);
-      }
-      offset += 16;
-
-      // Skip to reward_infos in PoolState
-      // After fee_growth_global_1_x64, we have:
-      // - protocol_fees_token_0 (u64, 8 bytes)
-      // - protocol_fees_token_1 (u64, 8 bytes)
-      // - swap_in_amount_token_0 (u128, 16 bytes)
-      // - swap_out_amount_token_1 (u128, 16 bytes)
-      // - swap_in_amount_token_1 (u128, 16 bytes)
-      // - swap_out_amount_token_0 (u128, 16 bytes)
-      // - status (u8, 1 byte)
-      // - padding (7 bytes)
-      offset += 8 + 8 + 16 + 16 + 16 + 16 + 1 + 7; // = 88 bytes
-
-      // Parse pool reward_infos (3 RewardInfo structs, each 169 bytes)
-      // RewardInfo struct:
-      // - reward_state (u8, 1 byte)
-      // - open_time (u64, 8 bytes)
-      // - end_time (u64, 8 bytes)
-      // - last_update_time (u64, 8 bytes)
-      // - emissions_per_second_x64 (u128, 16 bytes)
-      // - reward_total_emissioned (u64, 8 bytes)
-      // - reward_claimed (u64, 8 bytes)
-      // - token_mint (pubkey, 32 bytes)
-      // - token_vault (pubkey, 32 bytes)
-      // - authority (pubkey, 32 bytes)
-      // - reward_growth_global_x64 (u128, 16 bytes)
-      // Total: 169 bytes per RewardInfo
-      const rewardGrowthGlobalX64: bigint[] = [];
-      for (let i = 0; i < 3; i++) {
-        // Skip to reward_growth_global_x64 (last field in RewardInfo, 16 bytes before end)
-        const rewardInfoOffset = offset + i * 169 + 153; // 153 = all fields before reward_growth_global_x64
-        const rewardGrowthBytes = data.slice(rewardInfoOffset, rewardInfoOffset + 16);
-        let rewardGrowth = BigInt(0);
-        for (let j = 0; j < 16; j++) {
-          rewardGrowth += BigInt(rewardGrowthBytes[j]) << BigInt(j * 8);
-        }
-        rewardGrowthGlobalX64.push(rewardGrowth);
-      }
+      const ammConfig: PublicKey = pool.amm_config;
+      const tokenMint0: PublicKey = pool.token_mint_0;
+      const tokenMint1: PublicKey = pool.token_mint_1;
+      const tokenVault0: PublicKey = pool.token_vault_0;
+      const tokenVault1: PublicKey = pool.token_vault_1;
+      const mintDecimals0: number = pool.mint_decimals_0;
+      const mintDecimals1: number = pool.mint_decimals_1;
+      const tickSpacing: number = pool.tick_spacing;
+      // the active liquidity at the current tick, needed for the bin distribution walk
+      const liquidityValue = u128(pool.liquidity);
+      const sqrtPriceX64 = u128(pool.sqrt_price_x64);
+      const tickCurrent: number = pool.tick_current;
+      const feeGrowthGlobal0 = u128(pool.fee_growth_global_0_x64);
+      const feeGrowthGlobal1 = u128(pool.fee_growth_global_1_x64);
+      const rewardGrowthGlobalX64: bigint[] = pool.reward_infos.map((reward: any) =>
+        u128(reward.reward_growth_global_x64),
+      );
 
       // Get vault balances
       const vaultABalance = (await this.solana.connection.getTokenAccountBalance(tokenVault0)).value.uiAmount;

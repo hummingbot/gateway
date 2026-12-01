@@ -1,11 +1,11 @@
-import { BigNumber, Contract, providers, utils } from 'ethers';
+import { BigNumber, utils } from 'ethers';
 
 import { Ethereum, EthereumTransactionOutcome } from '../../../chains/ethereum/ethereum';
-import { EthereumLedger } from '../../../chains/ethereum/ethereum-ledger';
 import { TransactionStatus } from '../../../schemas/chain-schema';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
+import { readV3SwapAmounts } from '../../clmm-v3-utils';
 import { Uniswap } from '../uniswap';
 import { UniswapConfig } from '../uniswap.config';
 import { getUniswapV3SwapRouter02Address, ISwapRouter02ABI } from '../uniswap.contracts';
@@ -16,42 +16,8 @@ import { getUniswapClmmQuote, resolveCounterToken } from './quoteSwap';
 // Default gas limit for CLMM swap operations
 const CLMM_SWAP_GAS_LIMIT = 350000;
 
-// Uniswap V3 pool `Swap` event. Its two amounts are signed from the pool's point of
-// view — positive is what the pool took in, negative what it paid out — which
-// identifies the input and output sides without needing token0/token1 ordering.
+// Uniswap V3 pool `Swap(address,address,int256,int256,uint160,uint128,int24)`
 const SWAP_EVENT_TOPIC = utils.id('Swap(address,address,int256,int256,uint160,uint128,int24)');
-const SWAP_EVENT_TYPES = ['int256', 'int256', 'uint160', 'uint128', 'int24'];
-
-/**
- * Read what the swap actually moved, from the receipt.
- *
- * The quote is an estimate taken before the transaction lands, and the fill can differ
- * from it — the pool moves under the trade, or the trade is sandwiched. Those are
- * exactly the cases a caller needs to see, so the executed amounts come from the pool's
- * own event rather than from the quote. Returns null if the event is absent.
- */
-function readExecutedAmounts(
-  receipt: providers.TransactionReceipt,
-  poolAddress: string,
-  inputDecimals: number,
-  outputDecimals: number,
-): { amountIn: number; amountOut: number } | null {
-  const swapLog = receipt.logs.find(
-    (log) => log.address.toLowerCase() === poolAddress.toLowerCase() && log.topics[0] === SWAP_EVENT_TOPIC,
-  );
-  if (!swapLog) {
-    return null;
-  }
-
-  const [amount0, amount1] = utils.defaultAbiCoder.decode(SWAP_EVENT_TYPES, swapLog.data) as BigNumber[];
-  const rawIn = amount0.isNegative() ? amount1 : amount0;
-  const rawOut = amount0.isNegative() ? amount0 : amount1;
-
-  return {
-    amountIn: Number(utils.formatUnits(rawIn, inputDecimals)),
-    amountOut: Number(utils.formatUnits(rawOut.mul(-1), outputDecimals)),
-  };
-}
 
 export async function executeClmmSwap(
   network: string,
@@ -74,7 +40,6 @@ export async function executeClmmSwap(
   const { quote } = await getUniswapClmmQuote(network, poolAddress, baseToken, quoteToken, amount, side, slippagePct);
 
   // Check if this is a hardware wallet
-  const isHardwareWallet = await ethereum.isHardwareWallet(walletAddress);
 
   // Get SwapRouter02 contract address
   const routerAddress = getUniswapV3SwapRouter02Address(network);
@@ -142,144 +107,59 @@ export async function executeClmmSwap(
   let outcome: EthereumTransactionOutcome;
 
   try {
-    if (isHardwareWallet) {
-      // Hardware wallet flow
-      logger.info(`Hardware wallet detected for ${walletAddress}. Building swap transaction for Ledger signing.`);
+    // Build the swap transaction data
+    const iface = new utils.Interface(ISwapRouter02ABI);
+    let data;
 
-      const ledger = new EthereumLedger();
-      const nonce = await ethereum.provider.getTransactionCount(walletAddress, 'latest');
+    if (side === 'SELL') {
+      // exactInputSingle - we know the exact input amount
+      swapParams.amountIn = quote.rawAmountIn;
+      swapParams.amountOutMinimum = quote.rawMinAmountOut;
 
-      // Build the swap transaction data
-      const iface = new utils.Interface(ISwapRouter02ABI);
-      let data;
+      logger.info(`ExactInputSingle params:`);
+      logger.info(`  amountIn: ${swapParams.amountIn}`);
+      logger.info(`  amountOutMinimum: ${swapParams.amountOutMinimum}`);
 
-      if (side === 'SELL') {
-        // exactInputSingle - we know the exact input amount
-        swapParams.amountIn = quote.rawAmountIn;
-        swapParams.amountOutMinimum = quote.rawMinAmountOut;
-
-        logger.info(`ExactInputSingle params:`);
-        logger.info(`  amountIn: ${swapParams.amountIn}`);
-        logger.info(`  amountOutMinimum: ${swapParams.amountOutMinimum}`);
-
-        const exactInputParams = {
-          tokenIn: swapParams.tokenIn,
-          tokenOut: swapParams.tokenOut,
-          fee: swapParams.fee,
-          recipient: swapParams.recipient,
-          amountIn: swapParams.amountIn,
-          amountOutMinimum: swapParams.amountOutMinimum,
-          sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
-        };
-
-        data = iface.encodeFunctionData('exactInputSingle', [exactInputParams]);
-      } else {
-        // exactOutputSingle - we know the exact output amount
-        swapParams.amountOut = quote.rawAmountOut;
-        swapParams.amountInMaximum = quote.rawMaxAmountIn;
-
-        logger.info(`ExactOutputSingle params:`);
-        logger.info(`  amountOut: ${swapParams.amountOut}`);
-        logger.info(`  amountInMaximum: ${swapParams.amountInMaximum}`);
-
-        const exactOutputParams = {
-          tokenIn: swapParams.tokenIn,
-          tokenOut: swapParams.tokenOut,
-          fee: swapParams.fee,
-          recipient: swapParams.recipient,
-          amountOut: swapParams.amountOut,
-          amountInMaximum: swapParams.amountInMaximum,
-          sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
-        };
-
-        data = iface.encodeFunctionData('exactOutputSingle', [exactOutputParams]);
-      }
-
-      // Get gas options using estimateGasPrice
-      const gasOptions = await ethereum.prepareGasOptions(undefined, CLMM_SWAP_GAS_LIMIT);
-
-      // Build unsigned transaction with gas parameters
-      const unsignedTx = {
-        to: routerAddress,
-        data: data,
-        nonce: nonce,
-        chainId: ethereum.chainId,
-        ...gasOptions, // Include gas parameters from prepareGasOptions
+      const exactInputParams = {
+        tokenIn: swapParams.tokenIn,
+        tokenOut: swapParams.tokenOut,
+        fee: swapParams.fee,
+        recipient: swapParams.recipient,
+        amountIn: swapParams.amountIn,
+        amountOutMinimum: swapParams.amountOutMinimum,
+        sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
       };
 
-      // Sign with Ledger
-      const signedTx = await ledger.signTransaction(walletAddress, unsignedTx as any);
-
-      // Send the signed transaction
-      const txResponse = await ethereum.provider.sendTransaction(signedTx);
-
-      logger.info(`Transaction sent: ${txResponse.hash}`);
-
-      // Wait for confirmation with timeout
-      outcome = await ethereum.handleTransactionConfirmation(txResponse);
+      data = iface.encodeFunctionData('exactInputSingle', [exactInputParams]);
     } else {
-      // Regular wallet flow
-      let wallet;
-      try {
-        wallet = await ethereum.getWallet(walletAddress);
-      } catch (err) {
-        logger.error(`Failed to load wallet: ${err.message}`);
-        throw httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);
-      }
+      // exactOutputSingle - we know the exact output amount
+      swapParams.amountOut = quote.rawAmountOut;
+      swapParams.amountInMaximum = quote.rawMaxAmountIn;
 
-      const routerContract = new Contract(routerAddress, ISwapRouter02ABI, wallet);
+      logger.info(`ExactOutputSingle params:`);
+      logger.info(`  amountOut: ${swapParams.amountOut}`);
+      logger.info(`  amountInMaximum: ${swapParams.amountInMaximum}`);
 
-      // Use Ethereum's gas options
-      const txOptions = await ethereum.prepareGasOptions(undefined, CLMM_SWAP_GAS_LIMIT);
+      const exactOutputParams = {
+        tokenIn: swapParams.tokenIn,
+        tokenOut: swapParams.tokenOut,
+        fee: swapParams.fee,
+        recipient: swapParams.recipient,
+        amountOut: swapParams.amountOut,
+        amountInMaximum: swapParams.amountInMaximum,
+        sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
+      };
 
-      let tx;
-      if (side === 'SELL') {
-        // exactInputSingle - we know the exact input amount
-        swapParams.amountIn = quote.rawAmountIn;
-        swapParams.amountOutMinimum = quote.rawMinAmountOut;
-
-        logger.info(`ExactInputSingle params:`);
-        logger.info(`  amountIn: ${swapParams.amountIn}`);
-        logger.info(`  amountOutMinimum: ${swapParams.amountOutMinimum}`);
-
-        const exactInputParams = {
-          tokenIn: swapParams.tokenIn,
-          tokenOut: swapParams.tokenOut,
-          fee: swapParams.fee,
-          recipient: swapParams.recipient,
-          amountIn: swapParams.amountIn,
-          amountOutMinimum: swapParams.amountOutMinimum,
-          sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
-        };
-
-        tx = await routerContract.exactInputSingle(exactInputParams, txOptions);
-      } else {
-        // exactOutputSingle - we know the exact output amount
-        swapParams.amountOut = quote.rawAmountOut;
-        swapParams.amountInMaximum = quote.rawMaxAmountIn;
-
-        logger.info(`ExactOutputSingle params:`);
-        logger.info(`  amountOut: ${swapParams.amountOut}`);
-        logger.info(`  amountInMaximum: ${swapParams.amountInMaximum}`);
-
-        const exactOutputParams = {
-          tokenIn: swapParams.tokenIn,
-          tokenOut: swapParams.tokenOut,
-          fee: swapParams.fee,
-          recipient: swapParams.recipient,
-          amountOut: swapParams.amountOut,
-          amountInMaximum: swapParams.amountInMaximum,
-          sqrtPriceLimitX96: swapParams.sqrtPriceLimitX96,
-        };
-
-        tx = await routerContract.exactOutputSingle(exactOutputParams, txOptions);
-      }
-
-      logger.info(`Transaction sent: ${tx.hash}`);
-
-      // Wait for transaction confirmation
-      outcome = await ethereum.handleTransactionConfirmation(tx);
+      data = iface.encodeFunctionData('exactOutputSingle', [exactOutputParams]);
     }
+
+    const txResponse = await ethereum.sendTransactionForWallet(walletAddress, {
+      to: routerAddress,
+      data,
+      gasLimit: CLMM_SWAP_GAS_LIMIT,
+      description: `swap ${side} on ${routerAddress}`,
+    });
+    outcome = await ethereum.handleTransactionConfirmation(txResponse);
 
     // A revert threw out of the confirmation helper as a 400 TRANSACTION_FAILED. What is left
     // is a transaction that is still pending after the extended poll: report it as PENDING
@@ -294,9 +174,10 @@ export async function executeClmmSwap(
     // Report what the swap moved, not what the quote predicted. Falling back to the
     // quote is a last resort rather than the default: a settled swap must still return
     // its hash, so an undecodable receipt is logged loudly instead of thrown.
-    const executed = readExecutedAmounts(
+    const executed = readV3SwapAmounts(
       outcome.receipt,
       poolAddress,
+      SWAP_EVENT_TOPIC,
       quote.inputToken.decimals,
       quote.outputToken.decimals,
     );

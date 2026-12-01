@@ -1,5 +1,5 @@
 import { Provider, TransactionResponse } from '@ethersproject/abstract-provider';
-import { BigNumber, Contract, ContractTransaction, providers, utils, Wallet, ethers } from 'ethers';
+import { BigNumber, BigNumberish, Contract, ContractTransaction, providers, utils, Wallet, ethers } from 'ethers';
 import { getAddress } from 'ethers/lib/utils';
 import fse from 'fs-extra';
 
@@ -16,6 +16,7 @@ import { TokenService } from '../../services/token-service';
 import { walletPath, isHardwareWallet as checkIsHardwareWallet } from '../../wallet/utils';
 import { ReportBalance, WalletTokenBalance, balancesByKey } from '../wallet-balances';
 
+import { EthereumLedger } from './ethereum-ledger';
 import { getEthereumNetworkConfig, getEthereumChainConfig } from './ethereum.config';
 import { EtherscanService } from './etherscan-service';
 
@@ -39,6 +40,93 @@ export type NewDebugMsgHandler = (msg: any) => void;
 export type EthereumTransactionOutcome =
   | { confirmed: false; signature: string }
   | { confirmed: true; signature: string; receipt: providers.TransactionReceipt; fee: number };
+
+/**
+ * Floor under the estimated gas limit of an ERC-20 or Permit2 approve. A first approval writes
+ * a new allowance slot: about 56k gas today, about 138k under EIP-8037 storage pricing.
+ */
+export const APPROVE_GAS_LIMIT_FLOOR = 150000;
+
+/** The call an operation makes. `Ethereum.sendTransactionForWallet` fills in everything else. */
+export interface EvmCall {
+  to: string;
+  data: string;
+  /** Native value in wei, as anything BigNumber.from accepts. */
+  value?: BigNumberish;
+  /** Floor under the estimated gas limit: the figure that worked before estimates. */
+  gasLimit: number;
+  /** What the transaction does, for logs and gas-estimate errors. */
+  description: string;
+}
+
+/**
+ * The node's estimate with a margin, never below the floor; the error mapping behind
+ * {@link Ethereum.txGasLimitWithMargin}.
+ */
+const marginOverEstimate = async (
+  method: string,
+  estimateGas: () => Promise<BigNumber>,
+  floor: number,
+  marginPct: number,
+): Promise<number> => {
+  try {
+    const estimate: BigNumber = await estimateGas();
+    const withMargin = estimate
+      .mul(100 + marginPct)
+      .div(100)
+      .toNumber();
+    if (withMargin > floor) {
+      logger.info(`Gas limit for ${method}: ${withMargin} (estimate ${estimate.toString()} +${marginPct}%)`);
+      return withMargin;
+    }
+    return floor;
+  } catch (error: any) {
+    // A throttled RPC is already classified by the provider's interceptor (429 RATE_LIMITED);
+    // it goes up as it is, retry-after and all.
+    if (error?.statusCode === 429 || error?.code === 'RATE_LIMITED') {
+      throw error;
+    }
+    // The node answered: the wallet cannot pay the value and the fee.
+    if (error?.code === 'INSUFFICIENT_FUNDS') {
+      throw badRequest(
+        `Could not estimate gas for ${method}: insufficient funds for the transaction value and gas. ` +
+          `The transaction was not sent.`,
+      );
+    }
+    // A revert reason is the contract's and safe to pass on. A transport error's message
+    // can carry the RPC URL, and an Infura or Chainstack URL carries the credential, so
+    // the caller gets the error code only and the log gets the redacted text.
+    logger.warn(`Gas estimate for ${method} failed: ${redactUrl(error?.message ?? String(error))}`);
+    // ethers puts a `reason` on every error it makes, transport errors included ("timeout",
+    // "missing response"), so the code decides which this is, not the presence of a reason.
+    // The contract's reason sits at whichever level ethers found it: on the error itself
+    // when the node returned revert data, with the wrapped transport error underneath
+    // saying only "processing response error".
+    const reasons = [error?.reason, error?.error?.reason, error?.error?.error?.reason].filter(
+      (reason): reason is string => typeof reason === 'string',
+    );
+    const revertReason = reasons.find((reason) => reason.startsWith('execution reverted')) ?? reasons[0];
+    const reverted = error?.code === 'UNPREDICTABLE_GAS_LIMIT' || error?.code === 'CALL_EXCEPTION';
+    if (reverted && typeof revertReason === 'string') {
+      // the contract refused the call: a 400, the request itself is wrong. A custom error
+      // has no reason string, only its data, which sits two levels down; the selector
+      // names the error, and callers that know the contract's errors read `revertData`.
+      const revertData = [error?.error?.error?.data, error?.error?.data, error?.data].find(
+        (data): data is string => typeof data === 'string' && data.length >= 10 && data.startsWith('0x'),
+      );
+      const refused = badRequest(
+        `Could not estimate gas for ${method}: ${revertReason}${revertData ? ` (${revertData.slice(0, 10)})` : ''}. ` +
+          `The transaction was not sent.`,
+      );
+      throw Object.assign(refused, { revertData });
+    }
+    // the node did not answer: a 503, the same request may go through on a retry
+    throw serviceUnavailable(
+      `Could not estimate gas for ${method}: the node did not answer${error?.code ? ` (${error.code})` : ''}. ` +
+        `The transaction was not sent; retry.`,
+    );
+  }
+};
 
 // Networks that support EIP-1559 (type 2) transactions
 export const EIP1559_NETWORKS = [
@@ -330,61 +418,77 @@ export class Ethereum {
    *
    * The fixed figures were chosen for the common case, and a call that needs more reverts
    * out of gas after paying for every unit up to the limit - a Uniswap CLMM close on mainnet
-   * used 394k of its 400k and failed (#629). The margin covers the state moving between the
+   * used 394k of its 400k and failed (#629). What a call needs also moves with the chain's
+   * gas schedule: a fork that reprices storage (EIP-8037/8038 make a new storage slot cost
+   * about 110k instead of 22k) lifts a first approval past 100k and an LP mint well past
+   * 600k, and only the node's estimate follows that. The margin covers the state moving between the
    * estimate and the block; the floor keeps a low estimate from tightening what worked.
    * When the node cannot estimate - the call would revert, or the RPC did not answer - the
    * call is refused with that reason and nothing is sent: a transaction sent blind at the
    * fixed figure either reverts on-chain with the fee paid, or runs out of gas the same way.
+   *
+   * `tx.from` must be the sender, or the node estimates the call for the zero address and its
+   * storage, not the wallet's.
    */
-  public async gasLimitWithMargin(
-    // the shape both ethers' and @ethersproject/contracts' Contract satisfy
-    contract: { estimateGas: Record<string, (...args: any[]) => Promise<BigNumber>> },
-    method: string,
-    args: unknown[],
-    overrides: Record<string, unknown>,
+  public async txGasLimitWithMargin(
+    label: string,
+    tx: providers.TransactionRequest & { from: string },
     floor: number,
     marginPct: number = 25,
   ): Promise<number> {
+    return marginOverEstimate(label, () => this.provider.estimateGas(tx), floor, marginPct);
+  }
+  /**
+   * The one place an EVM operation sends its transaction.
+   *
+   * Builds the complete transaction - nonce, gas limit from eth_estimateGas plus a margin
+   * (never below `call.gasLimit`), fee fields - signs it with the wallet's key or its
+   * Ledger, and broadcasts it. A call the node cannot estimate is refused before anything
+   * is signed (see `txGasLimitWithMargin`).
+   */
+  public async sendTransactionForWallet(walletAddress: string, call: EvmCall): Promise<TransactionResponse> {
+    const from = Ethereum.validateAddress(walletAddress);
+    const value = BigNumber.from(call.value ?? 0);
+    const gasLimit = await this.txGasLimitWithMargin(
+      call.description,
+      { from, to: call.to, data: call.data, value },
+      call.gasLimit,
+    );
+    const gasOptions = await this.prepareGasOptions(undefined, gasLimit);
+    const tx = {
+      ...gasOptions,
+      to: call.to,
+      data: call.data,
+      value,
+      nonce: await this.provider.getTransactionCount(from, 'pending'),
+      chainId: this.chainId,
+    };
+
+    const signed = (await this.isHardwareWallet(from))
+      ? await new EthereumLedger().signTransaction(from, tx as any)
+      : await (await this.getWallet(from)).signTransaction(tx);
+    const response = await this.broadcastSignedTransaction(signed);
+    logger.info(`Sent ${call.description}: ${response.hash} (nonce ${tx.nonce}, gas limit ${gasLimit})`);
+    return response;
+  }
+
+  /** Broadcast a signed raw transaction, mapping node rejections to clear 400s. */
+  public async broadcastSignedTransaction(signed: string): Promise<TransactionResponse> {
     try {
-      const estimate: BigNumber = await contract.estimateGas[method](...args, overrides);
-      const withMargin = estimate
-        .mul(100 + marginPct)
-        .div(100)
-        .toNumber();
-      if (withMargin > floor) {
-        logger.info(`Gas limit for ${method}: ${withMargin} (estimate ${estimate.toString()} +${marginPct}%)`);
-        return withMargin;
+      return await this.provider.sendTransaction(signed);
+    } catch (e: any) {
+      const reason = e.error?.message ?? e.reason ?? e.message;
+      if (e.code === 'INSUFFICIENT_FUNDS' || /insufficient funds/i.test(reason)) {
+        throw badRequest(
+          `Insufficient ${this.nativeTokenSymbol} to pay for the transaction's gas and value: ${reason}`,
+        );
       }
-      return floor;
-    } catch (error: any) {
-      // A throttled RPC is already classified by the provider's interceptor (429 RATE_LIMITED);
-      // it goes up as it is, retry-after and all.
-      if (error?.statusCode === 429 || error?.code === 'RATE_LIMITED') {
-        throw error;
+      if (e.code === 'NONCE_EXPIRED' || /nonce too low|already known|replacement/i.test(reason)) {
+        throw badRequest(
+          `The node refused the transaction's nonce (${reason}). Another transaction from this wallet used it; retry.`,
+        );
       }
-      // A revert reason is the contract's and safe to pass on. A transport error's message
-      // can carry the RPC URL, and an Infura or Chainstack URL carries the credential, so
-      // the caller gets the error code only and the log gets the redacted text.
-      logger.warn(`Gas estimate for ${method} failed: ${redactUrl(error?.message ?? String(error))}`);
-      // ethers puts a `reason` on every error it makes, transport errors included ("timeout",
-      // "missing response"), so the code decides which this is, not the presence of a reason.
-      // The contract's reason sits at whichever level ethers found it: on the error itself
-      // when the node returned revert data, with the wrapped transport error underneath
-      // saying only "processing response error".
-      const reasons = [error?.reason, error?.error?.reason, error?.error?.error?.reason].filter(
-        (reason): reason is string => typeof reason === 'string',
-      );
-      const revertReason = reasons.find((reason) => reason.startsWith('execution reverted')) ?? reasons[0];
-      const reverted = error?.code === 'UNPREDICTABLE_GAS_LIMIT' || error?.code === 'CALL_EXCEPTION';
-      if (reverted && typeof revertReason === 'string') {
-        // the contract refused the call: a 400, the request itself is wrong
-        throw badRequest(`Could not estimate gas for ${method}: ${revertReason}. The transaction was not sent.`);
-      }
-      // the node did not answer: a 503, the same request may go through on a retry
-      throw serviceUnavailable(
-        `Could not estimate gas for ${method}: the node did not answer${error?.code ? ` (${error.code})` : ''}. ` +
-          `The transaction was not sent; retry.`,
-      );
+      throw e;
     }
   }
 
@@ -954,28 +1058,6 @@ export class Ethereum {
   }
 
   /**
-   * Approve ERC-20 token spending
-   */
-  public async approveERC20(
-    contract: Contract,
-    wallet: Wallet,
-    spender: string,
-    amount: BigNumber,
-  ): Promise<providers.TransactionResponse> {
-    logger.info(`Approving ${amount.toString()} tokens for spender ${spender}`);
-
-    // Prepare gas options for approval transaction
-    const gasOptions = await this.prepareGasOptions();
-    const params: any = {
-      ...gasOptions,
-      nonce: await this.provider.getTransactionCount(wallet.address),
-    };
-
-    // Don't add gasPrice when using EIP-1559 parameters
-    return contract.approve(spender, amount, params);
-  }
-
-  /**
    * Get current block number
    */
   public async getCurrentBlockNumber(): Promise<number> {
@@ -1362,6 +1444,11 @@ export class Ethereum {
    * The native currency is always included.
    */
   public async getTokenBalances(address: string, tokens?: string[]): Promise<WalletTokenBalance[]> {
+    try {
+      Ethereum.validateAddress(address);
+    } catch {
+      throw badRequest(`Invalid Ethereum address: ${address}`);
+    }
     const found = new Map<string, WalletTokenBalance>();
     const report: ReportBalance = (key, symbol, address, balance) => found.set(key, { key, symbol, address, balance });
 

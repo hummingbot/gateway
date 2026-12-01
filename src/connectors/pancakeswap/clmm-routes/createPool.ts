@@ -88,11 +88,6 @@ export async function createPool(
 
   const ethereum = await Ethereum.getInstance(network);
 
-  const wallet = await ethereum.getWallet(walletAddress);
-  if (!wallet) {
-    throw httpErrors.badRequest('Wallet not found');
-  }
-
   const baseTokenInfo = await resolveToken(ethereum, baseToken);
   const quoteTokenInfo = await resolveToken(ethereum, quoteToken);
 
@@ -167,17 +162,17 @@ export async function createPool(
   // through the PoolDeployer (if needed) and initializes it at sqrtPriceX96 (if needed) — preferred over the
   // two-tx Factory.createPool + Pool.initialize path.
   const nftManagerAddress = getPancakeswapV3NftManagerAddress(network);
-  const nftManager = new Contract(nftManagerAddress, INftManagerCreatePoolABI, wallet);
+  const nftManager = new Contract(nftManagerAddress, INftManagerCreatePoolABI, ethereum.provider);
 
-  const gasOptions = await ethereum.prepareGasOptions(undefined, CLMM_CREATE_POOL_GAS_LIMIT);
-
-  const tx = await nftManager.createAndInitializePoolIfNecessary(
-    token0.address,
-    token1.address,
-    fee,
-    sqrtPriceX96Str,
-    gasOptions,
-  );
+  // Deploying the pool is mostly code deposit, which a storage-repricing fork makes many times
+  // dearer: the estimate sets the limit, the fixed figure is only a floor.
+  const args = [token0.address, token1.address, fee, sqrtPriceX96Str];
+  const tx = await ethereum.sendTransactionForWallet(walletAddress, {
+    to: nftManager.address,
+    data: nftManager.interface.encodeFunctionData('createAndInitializePoolIfNecessary', args),
+    gasLimit: CLMM_CREATE_POOL_GAS_LIMIT,
+    description: `createAndInitializePoolIfNecessary via ${nftManager.address}`,
+  });
 
   logger.info(`Creating Pancakeswap V3 pool via tx ${tx.hash}`);
 
