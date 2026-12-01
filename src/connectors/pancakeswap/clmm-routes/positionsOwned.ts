@@ -5,6 +5,7 @@ import { FastifyInstance } from 'fastify';
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { PositionInfo } from '../../../schemas/clmm-schema';
 import { logger } from '../../../services/logger';
+import { simulateV3CollectableFees } from '../../clmm-v3-utils';
 import { Pancakeswap } from '../pancakeswap';
 import {
   POSITION_MANAGER_ABI,
@@ -83,6 +84,7 @@ export async function getPositionsOwned(
         throw new Error(`pool not found for ${token0.symbol}-${token1.symbol} at fee tier ${positionDetails.fee}`);
       }
 
+      const owed = await simulateV3CollectableFees(ethereum.provider, positionManagerAddress, tokenId, walletAddress);
       const position = new Position({
         pool,
         tickLower: positionDetails.tickLower,
@@ -104,8 +106,9 @@ export async function getPositionsOwned(
         quoteTokenAddress: token1.address,
         baseTokenAmount: formatTokenAmount(position.amount0.quotient.toString(), token0.decimals),
         quoteTokenAmount: formatTokenAmount(position.amount1.quotient.toString(), token1.decimals),
-        baseFeeAmount: formatTokenAmount(positionDetails.tokensOwed0.toString(), token0.decimals),
-        quoteFeeAmount: formatTokenAmount(positionDetails.tokensOwed1.toString(), token1.decimals),
+        // Fees earned so far — tokensOwed is stale until the position is touched; see position-info.
+        baseFeeAmount: formatTokenAmount(owed.fees0.toString(), token0.decimals),
+        quoteFeeAmount: formatTokenAmount(owed.fees1.toString(), token1.decimals),
         lowerBinId: positionDetails.tickLower,
         upperBinId: positionDetails.tickUpper,
         lowerPrice: parseFloat(tickToPrice(token0, token1, positionDetails.tickLower).toSignificant(6)),

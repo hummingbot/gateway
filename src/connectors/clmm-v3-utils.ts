@@ -268,6 +268,7 @@ const POSITION_MANAGER_EVENTS = new utils.Interface([
   'event DecreaseLiquidity(uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)',
   'event Collect(uint256 indexed tokenId, address recipient, uint256 amount0, uint256 amount1)',
   'function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)',
+  'function ownerOf(uint256 tokenId) view returns (address)',
 ]);
 
 const MAX_UINT128 = BigNumber.from(2).pow(128).sub(1);
@@ -338,13 +339,21 @@ export function readV3PositionSettlement(
  * The position manager's `collect` first pokes the pool (a zero-liquidity burn), which writes
  * the fees earned since the position was last touched into `tokensOwed`, so the simulation
  * returns what a collect would really pay — unlike reading `tokensOwed`, which is stale.
+ * `owner` defaults to the position's current owner, which a collect must be sent from.
  */
 export async function simulateV3CollectableFees(
   provider: providers.Provider,
   positionManagerAddress: string,
   tokenId: BigNumberish,
-  owner: string,
+  owner?: string,
 ): Promise<{ fees0: BigNumber; fees1: BigNumber }> {
+  if (!owner) {
+    const ownerResult = await provider.call({
+      to: positionManagerAddress,
+      data: POSITION_MANAGER_EVENTS.encodeFunctionData('ownerOf', [tokenId]),
+    });
+    [owner] = POSITION_MANAGER_EVENTS.decodeFunctionResult('ownerOf', ownerResult) as unknown as string[];
+  }
   const data = POSITION_MANAGER_EVENTS.encodeFunctionData('collect', [
     { tokenId, recipient: owner, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
   ]);

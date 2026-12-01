@@ -7,6 +7,7 @@ const POSITION_MANAGER = new utils.Interface([
   'event DecreaseLiquidity(uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)',
   'event Collect(uint256 indexed tokenId, address recipient, uint256 amount0, uint256 amount1)',
   'function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)',
+  'function ownerOf(uint256 tokenId) view returns (address)',
 ]);
 
 const log = (address: string, event: string, tokenId: BigNumberish, args: BigNumberish[] | any[]) => {
@@ -32,3 +33,19 @@ export const collectLog = (
 /** What `eth_call` returns for a simulated `collect` paying these amounts. */
 export const collectCallResult = (amount0: BigNumberish, amount1: BigNumberish) =>
   POSITION_MANAGER.encodeFunctionResult('collect', [amount0, amount1]);
+
+/**
+ * A provider whose `eth_call` answers the position manager's `ownerOf` and a simulated
+ * `collect` paying `fees0`/`fees1` — what routes read a position's fees earned so far from.
+ */
+export const positionManagerProvider = (
+  fees0: BigNumberish,
+  fees1: BigNumberish,
+  owner = '0x0000000000000000000000000000000000000001',
+) => ({
+  call: jest.fn(async ({ data }: { data: string }) =>
+    data.startsWith(POSITION_MANAGER.getSighash('ownerOf'))
+      ? utils.defaultAbiCoder.encode(['address'], [owner])
+      : collectCallResult(fees0, fees1),
+  ),
+});

@@ -5,6 +5,7 @@ import { BigNumber } from 'ethers';
 import { Ethereum } from '../../../../src/chains/ethereum/ethereum';
 import { getPositionInfo } from '../../../../src/connectors/uniswap/clmm-routes/positionInfo';
 import { Uniswap } from '../../../../src/connectors/uniswap/uniswap';
+import { positionManagerProvider } from '../../../utils/v3PositionLogs';
 
 jest.mock('../../../../src/chains/ethereum/ethereum');
 jest.mock('../../../../src/connectors/uniswap/uniswap');
@@ -34,7 +35,10 @@ describe('uniswap clmm position-info orientation', () => {
       '1000000000000',
       TICK_CURRENT,
     );
-    (Ethereum.getInstance as jest.Mock).mockResolvedValue({ provider: {} });
+    (Ethereum.getInstance as jest.Mock).mockResolvedValue({
+      // Fees earned so far come from a simulated collect, not the stale tokensOwed.
+      provider: positionManagerProvider('100', '2000000000000000'),
+    });
     (Uniswap.getInstance as jest.Mock).mockResolvedValue({
       getToken: jest.fn(async (address: string) => (address === WBTC.address ? WBTC : WETH)),
       getV3Pool: jest.fn(async () => pool),
@@ -48,8 +52,8 @@ describe('uniswap clmm position-info orientation', () => {
         tickLower: TICK_CURRENT - 600,
         tickUpper: TICK_CURRENT + 600,
         liquidity: BigNumber.from('1000000000000'),
-        tokensOwed0: BigNumber.from('100'), // 0.000001 WBTC
-        tokensOwed1: BigNumber.from('2000000000000000'), // 0.002 WETH
+        tokensOwed0: BigNumber.from(0), // stale: the simulated collect pays 0.000001 WBTC
+        tokensOwed1: BigNumber.from(0), // and 0.002 WETH
       }),
     }));
 
