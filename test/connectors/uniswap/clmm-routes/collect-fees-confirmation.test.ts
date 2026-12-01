@@ -3,7 +3,9 @@ import { BigNumber } from 'ethers';
 
 import { Ethereum } from '../../../../src/chains/ethereum/ethereum';
 import { Uniswap } from '../../../../src/connectors/uniswap/uniswap';
+import { getUniswapV3NftManagerAddress } from '../../../../src/connectors/uniswap/uniswap.contracts';
 import { fastifyWithTypeProvider } from '../../../utils/testUtils';
+import { collectCallResult, collectLog } from '../../../utils/v3PositionLogs';
 import { parseWire } from '../../../utils/wire';
 
 jest.mock('../../../../src/chains/ethereum/ethereum');
@@ -27,6 +29,10 @@ const USDC = new Token(8453, '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 6, 'U
 const mockWallet = '0x0000000000000000000000000000000000000001';
 const positionAddress = '1234';
 const txHash = '0x1111111111111111111111111111111111111111111111111111111111111111';
+const positionManager = getUniswapV3NftManagerAddress('base');
+// What the position has earned: 0.001 WETH and 2 USDC.
+const EARNED0 = BigNumber.from('1000000000000000');
+const EARNED1 = BigNumber.from('2000000');
 
 // The real confirmation helper, bound to the stubbed instance, so these tests exercise the
 // gate itself rather than a mock of it.
@@ -50,7 +56,7 @@ const primeMocks = (receipt: any) => {
   });
 
   const ethereum: any = {
-    provider: {},
+    provider: { call: jest.fn().mockResolvedValue(collectCallResult(EARNED0, EARNED1)) },
     getWallet: jest.fn().mockResolvedValue({ address: mockWallet }),
     prepareGasOptions: jest.fn().mockResolvedValue({}),
     sendTransactionForWallet: jest.fn().mockResolvedValue({ hash: txHash, nonce: 1 }),
@@ -68,8 +74,10 @@ const primeMocks = (receipt: any) => {
       // The real positions() struct always carries the fee tier; collect-fees now reads
       // it to derive the pool it acted on for the response.
       fee: 3000,
-      tokensOwed0: BigNumber.from('1000000000000000'), // 0.001 WETH
-      tokensOwed1: BigNumber.from('2000000'), // 2 USDC
+      // Untouched since its last update, so tokensOwed has not caught up with the fees it
+      // earned. Reading it reported nothing to collect.
+      tokensOwed0: BigNumber.from(0),
+      tokensOwed1: BigNumber.from(0),
     }),
     multicall: jest.fn().mockResolvedValue({ hash: txHash }),
   }));
@@ -126,11 +134,11 @@ describe('POST /collect-fees (Uniswap V3 CLMM) — transaction confirmation', ()
     expect(response.body).not.toContain('baseFeeAmountCollected');
   });
 
-  it('returns the confirmed shape with the receipt gas fee', async () => {
+  it('returns the confirmed shape with the fees the receipt shows and the receipt gas fee', async () => {
     primeMocks({
       status: 1,
       transactionHash: txHash,
-      logs: [],
+      logs: [collectLog(positionManager, positionAddress, mockWallet, EARNED0, EARNED1)],
       gasUsed: BigNumber.from(21_000),
       effectiveGasPrice: BigNumber.from('1000000000'),
     });

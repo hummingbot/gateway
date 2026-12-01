@@ -4,7 +4,9 @@ import { BigNumber } from 'ethers';
 
 import { Ethereum } from '../../../../src/chains/ethereum/ethereum';
 import { Uniswap } from '../../../../src/connectors/uniswap/uniswap';
+import { getUniswapV3NftManagerAddress } from '../../../../src/connectors/uniswap/uniswap.contracts';
 import { fastifyWithTypeProvider } from '../../../utils/testUtils';
+import { collectLog, decreaseLiquidityLog } from '../../../utils/v3PositionLogs';
 import { parseWire } from '../../../utils/wire';
 
 jest.mock('../../../../src/chains/ethereum/ethereum');
@@ -22,6 +24,12 @@ const mockWallet = '0x0000000000000000000000000000000000000001';
 const positionAddress = '1268766';
 const txHash = '0x3333333333333333333333333333333333333333333333333333333333333333';
 const FIXED_CLOSE_GAS_LIMIT = 400000;
+const positionManager = getUniswapV3NftManagerAddress('base');
+// What the close moves: principal 0.5 WETH + 1500 USDC, plus 0.001 WETH + 2 USDC of fees.
+const PRINCIPAL0 = BigNumber.from('500000000000000000');
+const PRINCIPAL1 = BigNumber.from('1500000000');
+const FEES0 = BigNumber.from('1000000000000000');
+const FEES1 = BigNumber.from('2000000');
 
 const { Ethereum: RealEthereum } = jest.requireActual('../../../../src/chains/ethereum/ethereum');
 
@@ -66,7 +74,10 @@ const primeMocks = (estimate: () => Promise<BigNumber>) => {
     handleTransactionExecution: jest.fn().mockResolvedValue({
       status: 1,
       transactionHash: txHash,
-      logs: [],
+      logs: [
+        decreaseLiquidityLog(positionManager, positionAddress, PRINCIPAL0, PRINCIPAL1),
+        collectLog(positionManager, positionAddress, mockWallet, PRINCIPAL0.add(FEES0), PRINCIPAL1.add(FEES1)),
+      ],
       gasUsed: BigNumber.from(394011),
       effectiveGasPrice: BigNumber.from('1000000000'),
     }),
@@ -92,8 +103,9 @@ const primeMocks = (estimate: () => Promise<BigNumber>) => {
       tickLower: nearestUsableTick(pool.tickCurrent - 600, pool.tickSpacing),
       tickUpper: nearestUsableTick(pool.tickCurrent + 600, pool.tickSpacing),
       liquidity: BigNumber.from('1000000000000'),
-      tokensOwed0: BigNumber.from('1000000000000000'),
-      tokensOwed1: BigNumber.from('2000000'),
+      // Untouched since its last update: tokensOwed has not caught up with the fees earned.
+      tokensOwed0: BigNumber.from(0),
+      tokensOwed1: BigNumber.from(0),
     }),
   }));
 
@@ -146,6 +158,18 @@ describe('POST /close (Uniswap V3 CLMM) — gas limit', () => {
     // 600k + 25% reaches prepareGasOptions and the transaction
     expect(ethereum.prepareGasOptions).toHaveBeenCalledWith(undefined, 750000);
     expect(signed.gasLimit).toBe(750000);
+  });
+
+  it('reports the principal and fees the receipt shows, not the stale tokensOwed', async () => {
+    primeMocks(async () => BigNumber.from(250000));
+
+    const body = parseWire((await close(server)).body);
+
+    // token0 (WETH) is base, token1 (USDC) quote.
+    expect(body.data.baseTokenAmountRemoved).toBe(0.5);
+    expect(body.data.quoteTokenAmountRemoved).toBe(1500);
+    expect(body.data.baseFeeAmountCollected).toBe(0.001);
+    expect(body.data.quoteFeeAmountCollected).toBe(2);
   });
 
   it('keeps the fixed 400k when the estimate is lower', async () => {

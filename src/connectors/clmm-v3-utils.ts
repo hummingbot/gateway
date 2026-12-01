@@ -263,3 +263,92 @@ export const positionManagerCall = (
   gasLimit,
   description,
 });
+
+const POSITION_MANAGER_EVENTS = new utils.Interface([
+  'event DecreaseLiquidity(uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)',
+  'event Collect(uint256 indexed tokenId, address recipient, uint256 amount0, uint256 amount1)',
+  'function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)',
+]);
+
+const MAX_UINT128 = BigNumber.from(2).pow(128).sub(1);
+
+/** What a close, remove or collect moved for one position, in raw token units. */
+export interface V3PositionSettlement {
+  /** Principal taken out of the position's liquidity (zero for a fee-only collect). */
+  removed0: BigNumber;
+  removed1: BigNumber;
+  /** Fees paid out: everything collected beyond the principal. */
+  fees0: BigNumber;
+  fees1: BigNumber;
+}
+
+/**
+ * Read what a confirmed position-manager transaction actually moved for `tokenId`.
+ *
+ * `positions(tokenId).tokensOwed0/1` cannot answer this: a V3 position's fees are only written
+ * into `tokensOwed` when the position is touched, so an untouched position reads zero fees no
+ * matter how much it earned. The receipt is exact. `DecreaseLiquidity` carries the principal
+ * the position gave up, `Collect` everything paid out to the recipient, and the fees are the
+ * difference. Uniswap and PancakeSwap V3 position managers emit the same two events.
+ *
+ * Throws when the receipt has no `Collect` for the position: every close, remove and collect
+ * built here ends in one, so its absence means the amounts cannot be known, and reporting zero
+ * would read as a measured zero.
+ */
+export function readV3PositionSettlement(
+  receipt: providers.TransactionReceipt,
+  positionManagerAddress: string,
+  tokenId: BigNumberish,
+): V3PositionSettlement {
+  const tokenTopic = utils.hexZeroPad(BigNumber.from(tokenId).toHexString(), 32);
+  const logs = receipt.logs.filter(
+    (log) => log.address.toLowerCase() === positionManagerAddress.toLowerCase() && log.topics[1] === tokenTopic,
+  );
+  const decreaseTopic = POSITION_MANAGER_EVENTS.getEventTopic('DecreaseLiquidity');
+  const collectTopic = POSITION_MANAGER_EVENTS.getEventTopic('Collect');
+
+  const collectLog = logs.find((log) => log.topics[0] === collectTopic);
+  if (!collectLog) {
+    throw new Error(
+      `Transaction ${receipt.transactionHash} has no Collect event for position ${tokenId}: ` +
+        'the amounts it moved cannot be read',
+    );
+  }
+  const collected = POSITION_MANAGER_EVENTS.parseLog(collectLog).args;
+
+  let removed0 = BigNumber.from(0);
+  let removed1 = BigNumber.from(0);
+  for (const log of logs.filter((l) => l.topics[0] === decreaseTopic)) {
+    const decreased = POSITION_MANAGER_EVENTS.parseLog(log).args;
+    removed0 = removed0.add(decreased.amount0);
+    removed1 = removed1.add(decreased.amount1);
+  }
+
+  return {
+    removed0,
+    removed1,
+    fees0: BigNumber.from(collected.amount0).sub(removed0),
+    fees1: BigNumber.from(collected.amount1).sub(removed1),
+  };
+}
+
+/**
+ * The fees a position could collect right now, by simulating `collect` as its owner.
+ *
+ * The position manager's `collect` first pokes the pool (a zero-liquidity burn), which writes
+ * the fees earned since the position was last touched into `tokensOwed`, so the simulation
+ * returns what a collect would really pay — unlike reading `tokensOwed`, which is stale.
+ */
+export async function simulateV3CollectableFees(
+  provider: providers.Provider,
+  positionManagerAddress: string,
+  tokenId: BigNumberish,
+  owner: string,
+): Promise<{ fees0: BigNumber; fees1: BigNumber }> {
+  const data = POSITION_MANAGER_EVENTS.encodeFunctionData('collect', [
+    { tokenId, recipient: owner, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
+  ]);
+  const result = await provider.call({ to: positionManagerAddress, from: owner, data });
+  const [fees0, fees1] = POSITION_MANAGER_EVENTS.decodeFunctionResult('collect', result) as unknown as BigNumber[];
+  return { fees0, fees1 };
+}
