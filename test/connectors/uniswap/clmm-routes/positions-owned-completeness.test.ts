@@ -5,6 +5,7 @@ import { BigNumber } from 'ethers';
 import { Ethereum } from '../../../../src/chains/ethereum/ethereum';
 import { getPositionsOwned } from '../../../../src/connectors/uniswap/clmm-routes/positionsOwned';
 import { Uniswap } from '../../../../src/connectors/uniswap/uniswap';
+import { positionManagerProvider } from '../../../utils/v3PositionLogs';
 
 jest.mock('../../../../src/chains/ethereum/ethereum');
 jest.mock('../../../../src/connectors/uniswap/uniswap');
@@ -60,7 +61,7 @@ const primeMocks = ({
   /** Index from which enumeration reverts, standing in for a position removed mid-scan. */
   outOfBoundsFrom?: number;
 }) => {
-  (Ethereum.getInstance as jest.Mock).mockResolvedValue({ provider: {} });
+  (Ethereum.getInstance as jest.Mock).mockResolvedValue({ provider: positionManagerProvider(0, 0) });
   (Uniswap.getInstance as jest.Mock).mockResolvedValue({
     getToken: jest.fn(async (address: string) => (address === WETH.address ? WETH : HBOT)),
     getV3Pool: jest.fn(

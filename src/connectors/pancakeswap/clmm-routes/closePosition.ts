@@ -7,7 +7,7 @@ import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { TransactionStatus } from '../../../schemas/chain-schema';
 import { ClosePositionResponseType } from '../../../schemas/clmm-schema';
 import { httpErrors } from '../../../services/error-handler';
-import { positionManagerCall } from '../../clmm-v3-utils';
+import { positionManagerCall, readV3PositionSettlement } from '../../clmm-v3-utils';
 import { slippageBasisPoints } from '../../evm-slippage';
 import { Pancakeswap } from '../pancakeswap';
 import { PancakeswapConfig } from '../pancakeswap.config';
@@ -124,11 +124,15 @@ export async function closePosition(
     return { signature: outcome.signature, status: TransactionStatus.PENDING };
   }
 
-  const token0AmountRemoved = formatTokenAmount(totalAmount0.quotient.toString(), token0.decimals);
-  const token1AmountRemoved = formatTokenAmount(totalAmount1.quotient.toString(), token1.decimals);
+  // What the close moved, read from its receipt. The pre-send figures above are estimates,
+  // and the fees in them are tokensOwed, which is stale until the position is touched — an
+  // untouched position reported zero fees however much it earned.
+  const settlement = readV3PositionSettlement(outcome.receipt, positionManagerAddress, positionAddress);
+  const token0AmountRemoved = formatTokenAmount(settlement.removed0.toString(), token0.decimals);
+  const token1AmountRemoved = formatTokenAmount(settlement.removed1.toString(), token1.decimals);
 
-  const token0FeeAmount = formatTokenAmount(feeAmount0.toString(), token0.decimals);
-  const token1FeeAmount = formatTokenAmount(feeAmount1.toString(), token1.decimals);
+  const token0FeeAmount = formatTokenAmount(settlement.fees0.toString(), token0.decimals);
+  const token1FeeAmount = formatTokenAmount(settlement.fees1.toString(), token1.decimals);
 
   // token0 is base and token1 quote, as pool-info and position-info name them for this pool.
   const baseTokenAmountRemoved = token0AmountRemoved;
