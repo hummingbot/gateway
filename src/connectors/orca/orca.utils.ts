@@ -25,6 +25,7 @@ import {
 import { Connection } from '@solana/web3.js';
 import { fetchAllMint } from '@solana-program/token-2022';
 
+import { rawTokenAmountToNumber } from '../../chains/solana/solana.utils';
 import { QuotePositionResponseType } from '../../schemas/clmm-schema';
 import { logger } from '../../services/logger';
 
@@ -88,7 +89,8 @@ export async function extractInnerTransferAmounts(
     const innerBlock = innerInstructions.find((block: any) => block.index === targetIndex);
     if (!innerBlock?.instructions) continue;
 
-    const mintAmounts = Object.fromEntries(tokenMints.map((mint) => [mint, 0])) as Record<string, number>;
+    const rawMintAmounts = Object.fromEntries(tokenMints.map((mint) => [mint, 0n])) as Record<string, bigint>;
+    const resolvedDecimals: Record<string, number> = {};
     let hasTransfers = false;
     for (const innerInstruction of innerBlock.instructions) {
       const parsed = innerInstruction.parsed;
@@ -109,11 +111,14 @@ export async function extractInnerTransferAmounts(
 
       if (!mint || !rawAmount || !tokenMints.includes(mint)) continue;
       decimals ??= mintToDecimals[mint] || 0;
-      mintAmounts[mint] += Number(rawAmount) / 10 ** decimals;
+      rawMintAmounts[mint] += BigInt(rawAmount);
+      resolvedDecimals[mint] = decimals;
       hasTransfers = true;
     }
     if (hasTransfers) {
-      transferGroups.push(tokenMints.map((mint) => mintAmounts[mint] || 0));
+      transferGroups.push(
+        tokenMints.map((mint) => rawTokenAmountToNumber(rawMintAmounts[mint], resolvedDecimals[mint] ?? 0)),
+      );
     }
   }
   return { transferGroups };

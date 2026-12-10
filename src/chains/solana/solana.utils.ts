@@ -133,6 +133,23 @@ export function accountLifecycleSol(txData: any): AccountLifecycleSol {
 }
 
 /**
+ * Convert a signed raw token amount in base units to its decimal JS number without
+ * intermediate floating-point noise (e.g. `2941926n` with 6 decimals -> `2.941926`,
+ * whereas subtracting pre/post `uiAmount` floats like `15.162177 - 12.220251` produces
+ * `2.9419260000000005`).
+ */
+export function rawTokenAmountToNumber(raw: bigint, decimals: number): number {
+  if (raw === 0n) return 0;
+  if (decimals <= 0) return Number(raw);
+  const neg = raw < 0n;
+  const abs = neg ? -raw : raw;
+  const digits = abs.toString().padStart(decimals + 1, '0');
+  const whole = digits.slice(0, digits.length - decimals);
+  const frac = digits.slice(digits.length - decimals).replace(/0+$/, '');
+  return Number(`${neg ? '-' : ''}${whole}${frac ? `.${frac}` : ''}`);
+}
+
+/**
  * Token amounts moved by each top-level instruction of one program, in order.
  *
  * The reason this exists rather than the grouping in `orca.utils`: that one drops an
@@ -167,7 +184,8 @@ export function transfersByProgramInstruction(parsedTx: any, programId: string, 
   for (let index = 0; index < outer.length; index++) {
     if (outer[index]?.programId?.toString() !== programId) continue;
 
-    const amounts = mints.map(() => 0);
+    const rawAmounts = mints.map(() => 0n);
+    const resolvedDecimals: (number | undefined)[] = mints.map((mint) => decimalsByMint[mint]);
     for (const instruction of inner.find((block: any) => block.index === index)?.instructions ?? []) {
       const parsed = instruction.parsed;
       if (!parsed) continue;
@@ -187,9 +205,10 @@ export function transfersByProgramInstruction(parsedTx: any, programId: string, 
 
       const position = mints.indexOf(mint);
       if (position === -1) continue;
-      amounts[position] += Number(raw) / 10 ** (decimals ?? decimalsByMint[mint] ?? 0);
+      rawAmounts[position] += BigInt(raw);
+      if (decimals !== undefined) resolvedDecimals[position] = decimals;
     }
-    rows.push(amounts);
+    rows.push(rawAmounts.map((raw, i) => rawTokenAmountToNumber(raw, resolvedDecimals[i] ?? 0)));
   }
   return rows;
 }

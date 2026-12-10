@@ -63,7 +63,7 @@ import { parseSolanaError } from './solana-error-parser';
 import { SolanaLedger } from './solana-ledger';
 import { PriorityFeeResult, SolanaPriorityFees } from './solana-priority-fees';
 import { SolanaNetworkConfig, getSolanaNetworkConfig, getSolanaChainConfig } from './solana.config';
-import { accountLifecycleSol } from './solana.utils';
+import { accountLifecycleSol, rawTokenAmountToNumber } from './solana.utils';
 
 export type SolanaWalletType = 'local' | 'hardware';
 
@@ -1987,15 +1987,35 @@ export class Solana {
         const feeLamports = accountIndex === 0 ? txDetails.meta?.fee || 0 : 0;
         return (lamportChange + feeLamports) / LAMPORTS_PER_SOL;
       } else {
-        // Token mint address provided - get SPL token balance change
-        const preBalance =
-          preTokenBalances.find((balance) => balance.mint === token && balance.owner === owner)?.uiTokenAmount
-            .uiAmount || 0;
+        // Token mint address provided - compute the SPL token delta in integer base units
+        // across all accounts owned by `owner`, then scale once by decimals so subtracting
+        // pre/post balances never introduces floating-point noise (issue #772).
+        const matchingPre = preTokenBalances.filter((balance) => balance.mint === token && balance.owner === owner);
+        const matchingPost = postTokenBalances.filter((balance) => balance.mint === token && balance.owner === owner);
+        const allMatching = [...matchingPre, ...matchingPost];
 
-        const postBalance =
-          postTokenBalances.find((balance) => balance.mint === token && balance.owner === owner)?.uiTokenAmount
-            .uiAmount || 0;
+        if (allMatching.length === 0) {
+          return 0;
+        }
 
+        const hasRawAmounts = allMatching.every(
+          (balance) => balance.uiTokenAmount?.amount !== undefined && balance.uiTokenAmount?.decimals !== undefined,
+        );
+        if (hasRawAmounts) {
+          const decimals = allMatching[0].uiTokenAmount.decimals;
+          let rawChange = 0n;
+          for (const balance of matchingPost) {
+            rawChange += BigInt(balance.uiTokenAmount.amount);
+          }
+          for (const balance of matchingPre) {
+            rawChange -= BigInt(balance.uiTokenAmount.amount);
+          }
+          return rawTokenAmountToNumber(rawChange, decimals);
+        }
+
+        // Fallback for synthetic mocks that provide only `uiAmount` without raw `amount`/`decimals`.
+        const preBalance = matchingPre.reduce((sum, balance) => sum + (balance.uiTokenAmount?.uiAmount || 0), 0);
+        const postBalance = matchingPost.reduce((sum, balance) => sum + (balance.uiTokenAmount?.uiAmount || 0), 0);
         return postBalance - preBalance;
       }
     });
