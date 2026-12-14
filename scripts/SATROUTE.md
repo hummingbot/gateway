@@ -12,7 +12,7 @@ Base 8453, exact-input USDC/WETH in either direction. Explicit opt-in to 5 basis
     node --check scripts/satroute-swap.cjs
     node --test --experimental-test-coverage test-scripts/satroute-core.test.cjs
 
-47 standalone tests passed against the local candidate (synthetic quotes and mocked provider and signer). Full upstream build, lint, actual Gateway wallet initialization, live customer-key quotes, actual settlement and full action validation are not verified. Do not use production funds before these checks and independent review. The test suite does not make network requests.
+47 standalone tests passed on the owner's Windows computer against the published branch (synthetic quotes and mocked provider and signer; zero failures). Gateway TypeScript compilation and dependency installation completed. On Windows PowerShell, the copy-files step did not populate dist/src/templates; manually copying src/templates into dist/src/templates and creating conf fixed the import error. The compiled Ethereum class loaded successfully, and getInstance, getWallet and broadcastSignedTransaction were confirmed present (exit code 0; bigint pure-JS fallback warning). This is an import smoke test, not wallet initialization or live execution. Lint, actual Gateway wallet initialization, live customer-key quotes, actual settlement and full action validation remain unverified. Do not use production funds before these checks and independent review. The test suite does not make network requests.
 
 ## Review checklist
 
