@@ -28,9 +28,11 @@ export async function quoteSwap(
   if (!takerAddress) throw httpErrors.badRequest('A wallet address is required for a SPARTA partner Solana quote.');
   const walletAddress = takerAddress;
   const amountIn = toRawAmount(amount, input.decimals);
+  const slippageBps = Math.max(10, Math.min(5000, Math.round(slippagePct * 100)));
+  const effectiveSlippagePct = slippageBps / 100;
   const quote = await Sparta.getInstance().getSolanaQuote({
     amountIn, tokenIn: input.address, tokenOut: output.address, taker: walletAddress,
-    slippageBps: Math.max(10, Math.min(5000, Math.round(slippagePct * 100))),
+    slippageBps,
   });
   if (quote.inputMint !== input.address || quote.outputMint !== output.address || quote.inAmount !== amountIn || !/^\d+$/.test(quote.inAmount) || !/^\d+$/.test(quote.outAmount) || BigInt(quote.inAmount) <= 0n || BigInt(quote.outAmount) <= 0n) {
     throw httpErrors.badRequest('SPARTA returned a malformed quote or a different Solana token pair.');
@@ -40,7 +42,7 @@ export async function quoteSwap(
   const minOutAmount = Number(quote.minOutAmount || quote.outAmount) / Math.pow(10, output.decimals);
   const quoteId = uuidv4();
   quoteCache.set(quoteId, 'sparta-solana', quote, {
-    network, baseToken, quoteToken, amount, side, slippagePct, input, output, walletAddress,
+    network, baseToken, quoteToken, amount, side, slippagePct: effectiveSlippagePct, input, output, walletAddress,
   });
   return {
     quoteId, tokenIn: input.address, tokenOut: output.address,
@@ -50,7 +52,7 @@ export async function quoteSwap(
     quoteResponse: {
       inputMint: input.address, inAmount: quote.inAmount, outputMint: output.address,
       outAmount: quote.outAmount, otherAmountThreshold: quote.minOutAmount || quote.outAmount,
-      swapMode: 'ExactIn', slippageBps: Math.round(slippagePct * 100),
+      swapMode: 'ExactIn', slippageBps,
       priceImpactPct: String(quote.priceImpactPct || '0'), routePlan: quote.route || [],
     },
   };
