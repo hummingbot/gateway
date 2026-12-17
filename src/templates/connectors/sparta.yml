@@ -1,0 +1,11 @@
+# SPARTA non-custodial routing provider.
+# Create a partner key in SPARTA and configure its partner fee/payout wallets there.
+# Keep this API key private: Gateway sends it only from the server.
+apiUrl: https://spartann.world
+apiKey: ''
+slippagePct: 0.5
+requestTimeout: 30000
+evmProviders:
+  - 0x
+  - lifi
+solanaProvider: jupiter
