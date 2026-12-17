@@ -37,6 +37,8 @@ export async function quoteSwap(
   const providers = SpartaConfig.config.evmProviders.filter((provider) => provider === '0x' || provider === 'lifi') as Array<'0x' | 'lifi'>;
   if (!providers.length) throw httpErrors.badRequest('Configure at least one supported SPARTA EVM provider (0x or lifi).');
   const amountRaw = toRawAmount(amount, sellInfo.decimals);
+  const slippageBps = Math.max(1, Math.min(5000, Math.round(slippagePct * 100)));
+  const effectiveSlippagePct = slippageBps / 100;
   let quote: Awaited<ReturnType<Sparta['getEvmQuote']>> | undefined;
   let lastError: unknown;
   for (const provider of providers) {
@@ -48,7 +50,7 @@ export async function quoteSwap(
         buy: buyInfo.address,
         amount: amountRaw,
         taker: takerAddress,
-        slippageBps: Math.max(1, Math.min(5000, Math.round(slippagePct * 100))),
+        slippageBps,
       });
       break;
     } catch (error) {
@@ -78,7 +80,7 @@ export async function quoteSwap(
   const minAmountOut = Number(utils.formatUnits(quote.minBuyAmount, buyInfo.decimals));
   const quoteId = uuidv4();
   quoteCache.set(quoteId, 'sparta-evm', quote, {
-    network, baseToken, quoteToken, amount, side, slippagePct, walletAddress: takerAddress,
+    network, baseToken, quoteToken, amount, side, slippagePct: effectiveSlippagePct, walletAddress: takerAddress,
     sellInfo, buyInfo,
   });
 
