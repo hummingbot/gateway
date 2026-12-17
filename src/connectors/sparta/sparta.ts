@@ -28,6 +28,7 @@ export interface SpartaSolanaQuote {
   outAmount: string;
   minOutAmount?: string;
   priceImpactPct?: string;
+  route?: unknown[];
   routePlan?: unknown[];
   [key: string]: unknown;
 }
