@@ -7,9 +7,10 @@ import { quoteCache } from '../../../services/quote-cache';
 import { SpartaEvmQuote } from '../sparta';
 
 export async function executeQuote(walletAddress: string, network: string, quoteId: string): Promise<SwapExecuteResponseType> {
-  const quote = quoteCache.get(quoteId, 'sparta-evm') as SpartaEvmQuote | undefined;
-  const request = quoteCache.getRequest(quoteId, 'sparta-evm');
-  if (!quote || !request) throw httpErrors.badRequest('SPARTA quote not found or expired.');
+  const claimed = quoteCache.take(quoteId, 'sparta-evm');
+  if (!claimed) throw httpErrors.badRequest('SPARTA quote not found, expired, or already submitted. Request a fresh quote.');
+  const quote = claimed.quote as SpartaEvmQuote;
+  const request = claimed.request;
   if (request.network !== network) throw httpErrors.badRequest('SPARTA quote belongs to a different network. Request a fresh quote.');
   if (!quote.fetchedAt || Date.now() - quote.fetchedAt > 30000) throw httpErrors.badRequest('SPARTA quote expired. Request a fresh quote before execution.');
   if (request.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()) {
@@ -50,10 +51,9 @@ export async function executeQuote(walletAddress: string, network: string, quote
     Number(utils.formatUnits(quote.sellAmount, sellInfo.decimals)),
     Number(utils.formatUnits(quote.buyAmount, buyInfo.decimals)),
     undefined,
-    undefined,
+    txResponse.hash,
     request.slippagePct,
   );
   if (result.status === -1) throw httpErrors.internalServerError('SPARTA swap failed on-chain.');
-  if (result.status === 1) quoteCache.delete(quoteId);
   return result;
 }
