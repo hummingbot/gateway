@@ -1,0 +1,49 @@
+import { Static } from '@sinclair/typebox';
+import { v4 as uuidv4 } from 'uuid';
+
+import { Solana } from '../../../chains/solana/solana';
+import { httpErrors } from '../../../services/error-handler';
+import { quoteCache } from '../../../services/quote-cache';
+import { JupiterQuoteSwapResponse } from '../../jupiter/schemas';
+import { SpartaConfig } from '../sparta.config';
+import { Sparta } from '../sparta';
+
+export async function quoteSwap(
+  network: string,
+  baseToken: string,
+  quoteToken: string,
+  amount: number,
+  side: 'BUY' | 'SELL',
+  slippagePct: number = SpartaConfig.config.slippagePct,
+): Promise<Static<typeof JupiterQuoteSwapResponse>> {
+  if (side !== 'SELL') throw httpErrors.badRequest('SPARTA partner Solana routing currently supports SELL (exact-input) swaps only.');
+  const solana = await Solana.getInstance(network);
+  const input = await solana.getToken(baseToken);
+  const output = await solana.getToken(quoteToken);
+  if (!input || !output) throw httpErrors.badRequest('Token not found for SPARTA Solana quote.');
+  const walletAddress = await solana.getWalletAddressExample();
+  const amountIn = BigInt(Math.floor(amount * Math.pow(10, input.decimals))).toString();
+  const quote = await Sparta.getInstance().getSolanaQuote({
+    amountIn, tokenIn: input.address, tokenOut: output.address, taker: walletAddress,
+    slippageBps: Math.max(10, Math.min(5000, Math.round(slippagePct * 100))),
+  });
+  const inAmount = Number(quote.inAmount) / Math.pow(10, input.decimals);
+  const outAmount = Number(quote.outAmount) / Math.pow(10, output.decimals);
+  const minOutAmount = Number(quote.minOutAmount || quote.outAmount) / Math.pow(10, output.decimals);
+  const quoteId = uuidv4();
+  quoteCache.set(quoteId, 'sparta-solana', quote, {
+    network, baseToken, quoteToken, amount, side, slippagePct, input, output, walletAddress,
+  });
+  return {
+    quoteId, tokenIn: input.address, tokenOut: output.address,
+    amountIn: inAmount, amountOut: outAmount, price: outAmount / inAmount,
+    priceImpactPct: Number(quote.priceImpactPct || 0), minAmountOut: minOutAmount,
+    maxAmountIn: inAmount,
+    quoteResponse: {
+      inputMint: input.address, inAmount: quote.inAmount, outputMint: output.address,
+      outAmount: quote.outAmount, otherAmountThreshold: quote.minOutAmount || quote.outAmount,
+      swapMode: 'ExactIn', slippageBps: Math.round(slippagePct * 100),
+      priceImpactPct: String(quote.priceImpactPct || '0'), routePlan: quote.route || [],
+    },
+  };
+}
