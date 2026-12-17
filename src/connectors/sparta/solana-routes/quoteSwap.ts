@@ -30,6 +30,9 @@ export async function quoteSwap(
     amountIn, tokenIn: input.address, tokenOut: output.address, taker: walletAddress,
     slippageBps: Math.max(10, Math.min(5000, Math.round(slippagePct * 100))),
   });
+  if (quote.inputMint !== input.address || quote.outputMint !== output.address || !/^\\d+$/.test(quote.inAmount) || !/^\\d+$/.test(quote.outAmount)) {
+    throw httpErrors.badRequest('SPARTA returned a malformed quote or a different Solana token pair.');
+  }
   const inAmount = Number(quote.inAmount) / Math.pow(10, input.decimals);
   const outAmount = Number(quote.outAmount) / Math.pow(10, output.decimals);
   const minOutAmount = Number(quote.minOutAmount || quote.outAmount) / Math.pow(10, output.decimals);
