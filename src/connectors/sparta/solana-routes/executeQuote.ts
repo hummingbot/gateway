@@ -28,7 +28,7 @@ export async function executeQuote(walletAddress: string, network: string, quote
   });
   const requiredMinimum = String(quote.minOutAmount || quote.outAmount);
   const enforcedMinimum = String((built as any).minOutAmount ?? (built as any).otherAmountThreshold ?? '');
-  if (!/^\\d+$/.test(enforcedMinimum) || BigInt(enforcedMinimum) < BigInt(requiredMinimum)) {
+  if (!/^\d+$/.test(enforcedMinimum) || BigInt(enforcedMinimum) < BigInt(requiredMinimum)) {
     throw httpErrors.badRequest('SPARTA swap builder did not confirm enforcement of the quoted minimum output. Refusing to sign.');
   }
   if (!built.transaction || built.inputMint && built.inputMint !== input.address || built.outputMint && built.outputMint !== output.address) {
