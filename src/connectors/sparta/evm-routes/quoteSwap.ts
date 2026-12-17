@@ -61,7 +61,7 @@ export async function quoteSwap(
     throw httpErrors.badRequest('SPARTA quote chain or token pair does not match this Gateway request.');
   }
   if (!providers.includes(quote.provider)) throw httpErrors.badRequest('SPARTA returned an upstream provider that is not enabled in Gateway configuration.');
-  if (!/^\\d+$/.test(quote.sellAmount) || !/^\\d+$/.test(quote.buyAmount) || !/^\\d+$/.test(quote.minBuyAmount) || BigInt(quote.sellAmount) <= 0n || BigInt(quote.buyAmount) <= 0n) {
+  if (!/^\d+$/.test(quote.sellAmount) || !/^\d+$/.test(quote.buyAmount) || !/^\d+$/.test(quote.minBuyAmount) || BigInt(quote.sellAmount) <= 0n || BigInt(quote.buyAmount) <= 0n) {
     throw httpErrors.badRequest('SPARTA returned invalid token amounts.');
   }
   if (quote.indicative || !quote.tx?.to || !quote.tx.data) {
