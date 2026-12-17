@@ -24,6 +24,9 @@ export async function quoteSwap(
   }
   if (!takerAddress) throw httpErrors.badRequest('A wallet address is required for an executable SPARTA partner quote.');
 
+  if (!SpartaConfig.evmNetworks.includes(network)) {
+    throw httpErrors.badRequest(`SPARTA partner EVM routing is not enabled for Gateway network: ${network}.`);
+  }
   const ethereum = await Ethereum.getInstance(network);
   const sellInfo = await ethereum.getToken(baseToken);
   const buyInfo = await ethereum.getToken(quoteToken);
