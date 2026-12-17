@@ -26,7 +26,7 @@ export namespace SpartaConfig {
   }
 
   export const config: RootConfig = {
-    apiUrl: (ConfigManagerV2.getInstance().get('sparta.apiUrl') || 'https://spartann.world').replace(/\\/$/, ''),
+    apiUrl: (ConfigManagerV2.getInstance().get('sparta.apiUrl') || 'https://spartann.world').replace(/\/$/, ''),
     apiKey: ConfigManagerV2.getInstance().get('sparta.apiKey') || '',
     slippagePct: ConfigManagerV2.getInstance().get('sparta.slippagePct') ?? 0.5,
     requestTimeout: ConfigManagerV2.getInstance().get('sparta.requestTimeout') || 30000,
