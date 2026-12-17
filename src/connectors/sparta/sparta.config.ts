@@ -11,7 +11,7 @@ export namespace SpartaConfig {
   export const solanaChain = 'solana';
 
   export const evmNetworks = getAvailableEthereumNetworks().filter((network) =>
-    ['mainnet', 'optimism', 'bsc', 'polygon', 'sonic', 'base', 'arbitrum', 'avalanche'].includes(network),
+    ['mainnet', 'optimism', 'bsc', 'polygon', 'base', 'arbitrum', 'avalanche'].includes(network),
   );
   export const solanaNetworks = getAvailableSolanaNetworks().filter((network) => network === 'mainnet-beta');
   export const tradingTypes = ['router'] as const;
