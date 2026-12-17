@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { httpErrors } from '../../../services/error-handler';
 import { quoteCache } from '../../../services/quote-cache';
+import { toRawAmount } from '../../../services/raw-amount';
 import { SpartaConfig } from '../sparta.config';
 import { Sparta } from '../sparta';
 import { ZeroXQuoteSwapResponse } from '../../0x/schemas';
@@ -36,7 +37,7 @@ export async function quoteSwap(
   if (!provider || !['0x', 'lifi'].includes(provider)) {
     throw httpErrors.badRequest('Configure a supported SPARTA EVM provider (0x or lifi).');
   }
-  const amountRaw = utils.parseUnits(String(amount), sellInfo.decimals).toString();
+  const amountRaw = toRawAmount(amount, sellInfo.decimals);
   const quote = await Sparta.getInstance().getEvmQuote({
     provider,
     chainId: ethereum.chainId,
