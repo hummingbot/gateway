@@ -18,6 +18,7 @@ export async function quoteSwap(
   slippagePct: number = SpartaConfig.config.slippagePct,
   takerAddress?: string,
 ): Promise<Static<typeof JupiterQuoteSwapResponse>> {
+  if (network !== 'mainnet-beta') throw httpErrors.badRequest('SPARTA partner Solana routing is available on mainnet-beta only.');
   if (side !== 'SELL') throw httpErrors.badRequest('SPARTA partner Solana routing currently supports SELL (exact-input) swaps only.');
   const solana = await Solana.getInstance(network);
   const input = await solana.getToken(baseToken);
