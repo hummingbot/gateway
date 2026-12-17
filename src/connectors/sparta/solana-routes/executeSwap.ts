@@ -12,6 +12,6 @@ export async function executeSwap(
   side: 'BUY' | 'SELL',
   slippagePct: number = SpartaConfig.config.slippagePct,
 ): Promise<SwapExecuteResponseType> {
-  const quote = await quoteSwap(network, baseToken, quoteToken, amount, side, slippagePct);
+  const quote = await quoteSwap(network, baseToken, quoteToken, amount, side, slippagePct, walletAddress);
   return executeQuote(walletAddress, network, quote.quoteId);
 }
