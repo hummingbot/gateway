@@ -52,9 +52,9 @@ export class Sparta {
     if (!SpartaConfig.config.apiKey) {
       throw new Error('SPARTA API key is not configured. Set sparta.apiKey in conf/connectors/sparta.yml.');
     }
-    if (!/^https:\\/\\//i.test(SpartaConfig.config.apiUrl)) {
-      throw new Error('SPARTA apiUrl must use HTTPS so the partner API key cannot be sent over plaintext HTTP.');
-    }
+    let apiUrl: URL;
+    try { apiUrl = new URL(SpartaConfig.config.apiUrl); } catch { throw new Error('SPARTA apiUrl must be a valid HTTPS URL.'); }
+    if (apiUrl.protocol !== 'https:') throw new Error('SPARTA apiUrl must use HTTPS so the partner API key cannot be sent over plaintext HTTP.');
     this.client = createHttpClient({
       baseURL: SpartaConfig.config.apiUrl,
       timeout: SpartaConfig.config.requestTimeout,
