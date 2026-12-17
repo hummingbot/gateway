@@ -88,6 +88,10 @@ Both RPC providers maintain full backward compatibility - networks default to st
 | PancakeSwap | Ethereum/EVM | ✅ | ✅ | ✅ | Multi-chain DEX with V2 AMM, V3 CLMM, and Smart Router |
 | Uniswap | Ethereum/EVM | ✅ | ✅ | ✅ | Complete V2 AMM, V3 CLMM, and Smart Order Router |
 | 0x | Ethereum/EVM | ✅ | ❌ | ❌ | DEX aggregator with professional market making features |
+| SPARTA | EVM + Solana | ✅ | ❌ | ❌ | Non-custodial partner routing through supported 0x, LI.FI and Jupiter routes |
+
+#### SPARTA Router
+See [SPARTA Gateway Router setup](docs/SPARTA_ROUTER.md) for partner API-key configuration, EVM/Solana support, signing behavior and current limitations.
 
 #### Trading Types Explained:
 - **Router**: DEX aggregators that find optimal swap routes across multiple liquidity sources
