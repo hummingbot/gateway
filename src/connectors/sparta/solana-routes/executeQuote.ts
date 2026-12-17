@@ -4,6 +4,7 @@ import { Solana } from '../../../chains/solana/solana';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { quoteCache } from '../../../services/quote-cache';
+import { toRawAmount } from '../../../services/raw-amount';
 import { Sparta } from '../sparta';
 import { SpartaConfig } from '../sparta.config';
 
@@ -16,7 +17,7 @@ export async function executeQuote(walletAddress: string, network: string, quote
   const output = request.output;
   if (!input || !output) throw httpErrors.badRequest('SPARTA quote token metadata is missing.');
 
-  const amountIn = BigInt(Math.floor(Number(request.amount) * Math.pow(10, input.decimals))).toString();
+  const amountIn = toRawAmount(Number(request.amount), input.decimals);
   const built = await Sparta.getInstance().buildSolanaSwap({
     amountIn, tokenIn: input.address, tokenOut: output.address, taker: walletAddress,
     slippageBps: Math.max(10, Math.min(5000, Math.round(Number(request.slippagePct ?? SpartaConfig.config.slippagePct) * 100))),
