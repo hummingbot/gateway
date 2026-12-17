@@ -33,25 +33,37 @@ export async function quoteSwap(
   const buyInfo = await ethereum.getToken(quoteToken);
   if (!sellInfo || !buyInfo) throw httpErrors.badRequest('Token not found for SPARTA quote.');
 
-  const provider = SpartaConfig.config.evmProviders[0] as '0x' | 'lifi' | undefined;
-  if (!provider || !['0x', 'lifi'].includes(provider)) {
-    throw httpErrors.badRequest('Configure a supported SPARTA EVM provider (0x or lifi).');
-  }
+  if (!Number.isFinite(amount) || amount <= 0) throw httpErrors.badRequest('Swap amount must be a positive number.');
+  const providers = SpartaConfig.config.evmProviders.filter((provider) => provider === '0x' || provider === 'lifi') as Array<'0x' | 'lifi'>;
+  if (!providers.length) throw httpErrors.badRequest('Configure at least one supported SPARTA EVM provider (0x or lifi).');
   const amountRaw = toRawAmount(amount, sellInfo.decimals);
-  const quote = await Sparta.getInstance().getEvmQuote({
-    provider,
-    chainId: ethereum.chainId,
-    sell: sellInfo.address,
-    buy: buyInfo.address,
-    amount: amountRaw,
-    taker: takerAddress,
-    slippageBps: Math.max(1, Math.min(5000, Math.round(slippagePct * 100))),
-  });
+  let quote: Awaited<ReturnType<Sparta['getEvmQuote']>> | undefined;
+  let lastError: unknown;
+  for (const provider of providers) {
+    try {
+      quote = await Sparta.getInstance().getEvmQuote({
+        provider,
+        chainId: ethereum.chainId,
+        sell: sellInfo.address,
+        buy: buyInfo.address,
+        amount: amountRaw,
+        taker: takerAddress,
+        slippageBps: Math.max(1, Math.min(5000, Math.round(slippagePct * 100))),
+      });
+      break;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (!quote) throw lastError instanceof Error ? lastError : new Error('No configured SPARTA EVM provider returned a quote.');
 
   if (quote.chainId !== ethereum.chainId || quote.sellToken.toLowerCase() !== sellInfo.address.toLowerCase() || quote.buyToken.toLowerCase() !== buyInfo.address.toLowerCase()) {
     throw httpErrors.badRequest('SPARTA quote chain or token pair does not match this Gateway request.');
   }
-  if (quote.provider !== provider) throw httpErrors.badRequest('SPARTA returned a different upstream provider than the configured provider.');
+  if (!providers.includes(quote.provider)) throw httpErrors.badRequest('SPARTA returned an upstream provider that is not enabled in Gateway configuration.');
+  if (!/^\\d+$/.test(quote.sellAmount) || !/^\\d+$/.test(quote.buyAmount) || !/^\\d+$/.test(quote.minBuyAmount) || BigInt(quote.sellAmount) <= 0n || BigInt(quote.buyAmount) <= 0n) {
+    throw httpErrors.badRequest('SPARTA returned invalid token amounts.');
+  }
   if (quote.indicative || !quote.tx?.to || !quote.tx.data) {
     throw httpErrors.badRequest('SPARTA did not return an executable transaction for this wallet.');
   }
