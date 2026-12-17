@@ -57,6 +57,8 @@ const loadJupiter = async (apiKey: string | undefined) => {
   (Solana.getInstance as jest.Mock).mockResolvedValue({
     network: 'mainnet-beta',
     getToken: jest.fn(async (id: string) => (id === 'SOL' ? SOL : USDC)),
+    // No mint is found, so the quote asks for no platform fee.
+    connection: { getMultipleAccountsInfo: jest.fn(async (keys: unknown[]) => keys.map(() => null)) },
   });
 
   const { Jupiter } = await import('../../../src/connectors/jupiter/jupiter');

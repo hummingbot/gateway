@@ -35,6 +35,10 @@ With a key configured, the connector switches to the production endpoint
 Treat the key as a credential: keep it out of version control (`conf/` is gitignored) and
 rotate it if it is ever exposed.
 
+Each Gateway user enters their own key; none ships with Gateway. If DFlow rejects the key
+(HTTP 401 or 403) or the rate limit is hit (HTTP 429), the quote and swap routes return that
+status with a message that names `dflow.apiKey`, not "no route found".
+
 ## Configuration (`conf/connectors/dflow.yml`)
 
 | Field | Description |
@@ -62,3 +66,10 @@ rotate it if it is ever exposed.
 - Quote endpoint reference: https://pond.dflow.net/resources/trading-api/imperative/quote
 - Swap endpoint reference: https://pond.dflow.net/resources/trading-api/imperative/swap
 - API key guide: https://pond.dflow.net/build/recipes/api-keys
+
+## Platform fee
+
+A swap carries Hummingbot's 1 bps platform fee, taken inside the route (`platformFeeBps`
+and `platformFeeMode` on the quote, `feeAccount` on the swap). It is paid to the fee
+wallet's token account for the input token, else the output token. A swap in tokens the
+fee wallet has no account for carries no fee. See `src/chains/solana/solana-platform-fee.ts`.
