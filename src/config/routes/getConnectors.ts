@@ -13,6 +13,7 @@ import { RaydiumConfig } from '../../connectors/raydium/raydium.config';
 import { TitanConfig } from '../../connectors/titan/titan.config';
 import { UniswapConfig } from '../../connectors/uniswap/uniswap.config';
 import { logger } from '../../services/logger';
+import { SpartaConfig } from '../../connectors/sparta/sparta.config';
 
 // Define the schema using Typebox
 const ConnectorSchema = Type.Object({
@@ -31,6 +32,18 @@ type ConnectorsResponse = Static<typeof ConnectorsResponseSchema>;
 
 // Export the connectors configuration for reuse in other parts of the codebase
 export const connectorsConfig = [
+  {
+    name: 'sparta-evm',
+    trading_types: [...SpartaConfig.tradingTypes],
+    chain: SpartaConfig.evmChain,
+    networks: [...SpartaConfig.evmNetworks],
+  },
+  {
+    name: 'sparta-solana',
+    trading_types: [...SpartaConfig.tradingTypes],
+    chain: SpartaConfig.solanaChain,
+    networks: [...SpartaConfig.solanaNetworks],
+  },
   {
     name: 'jupiter',
     trading_types: [...JupiterConfig.tradingTypes],

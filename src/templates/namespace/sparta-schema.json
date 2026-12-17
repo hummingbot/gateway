@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "apiUrl": {
+      "type": "string",
+      "format": "uri",
+      "description": "SPARTA partner API base URL"
+    },
+    "apiKey": {
+      "type": "string",
+      "description": "Private SPARTA partner API key (spk_...)"
+    },
+    "slippagePct": {
+      "type": "number",
+      "minimum": 0.01,
+      "maximum": 50,
+      "description": "Default swap slippage percentage"
+    },
+    "requestTimeout": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 120000,
+      "description": "SPARTA API request timeout in milliseconds"
+    },
+    "evmProviders": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["0x", "lifi"]
+      },
+      "uniqueItems": true,
+      "description": "Enabled SPARTA EVM upstream providers"
+    },
+    "solanaProvider": {
+      "type": "string",
+      "enum": ["jupiter"],
+      "description": "Enabled SPARTA Solana spot provider"
+    }
+  },
+  "required": ["apiUrl", "apiKey", "slippagePct", "requestTimeout", "evmProviders", "solanaProvider"],
+  "additionalProperties": false
+}

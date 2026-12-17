@@ -15,6 +15,12 @@
  */
 
 // Router connectors
+import { executeQuote as spartaEvmExecuteQuote } from '../connectors/sparta/evm-routes/executeQuote';
+import { executeSwap as spartaEvmExecuteSwap } from '../connectors/sparta/evm-routes/executeSwap';
+import { quoteSwap as spartaEvmQuoteSwap } from '../connectors/sparta/evm-routes/quoteSwap';
+import { executeQuote as spartaSolanaExecuteQuote } from '../connectors/sparta/solana-routes/executeQuote';
+import { executeSwap as spartaSolanaExecuteSwap } from '../connectors/sparta/solana-routes/executeSwap';
+import { quoteSwap as spartaSolanaQuoteSwap } from '../connectors/sparta/solana-routes/quoteSwap';
 import { executeQuote as zeroXExecuteQuote } from '../connectors/0x/router-routes/executeQuote';
 import { executeSwap as zeroXExecuteSwap } from '../connectors/0x/router-routes/executeSwap';
 import { quoteSwap as zeroXQuoteSwap } from '../connectors/0x/router-routes/quoteSwap';
@@ -258,6 +264,18 @@ const ROUTER_REGISTRY: Record<string, RouterOps> = {
     executeSwap: (a) =>
       zeroXExecuteSwap(a.walletAddress, a.network, a.baseToken, a.quoteToken, a.amount, a.side, a.slippagePct),
     executeQuote: zeroXExecuteQuote,
+  },
+  'sparta-evm': {
+    chain: 'ethereum',
+    quoteSwap: (a) => spartaEvmQuoteSwap(a.network, a.baseToken, a.quoteToken, a.amount, a.side, a.slippagePct, a.indicativePrice, a.walletAddress),
+    executeSwap: (a) => spartaEvmExecuteSwap(a.walletAddress, a.network, a.baseToken, a.quoteToken, a.amount, a.side, a.slippagePct),
+    executeQuote: spartaEvmExecuteQuote,
+  },
+  'sparta-solana': {
+    chain: 'solana',
+    quoteSwap: (a) => spartaSolanaQuoteSwap(a.network, a.baseToken, a.quoteToken, a.amount, a.side, a.slippagePct, a.walletAddress),
+    executeSwap: (a) => spartaSolanaExecuteSwap(a.walletAddress, a.network, a.baseToken, a.quoteToken, a.amount, a.side, a.slippagePct),
+    executeQuote: spartaSolanaExecuteQuote,
   },
 };
 
