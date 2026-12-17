@@ -2,7 +2,7 @@
 
 SPARTA is registered as two Gateway Router connector names because Gateway binds each router instance to one chain:
 
-- `sparta-evm`: EVM networks supported by SPARTA's partner quote API.
+- `sparta-evm`: EVM networks supported by both this Gateway checkout and SPARTA's partner quote API.
 - `sparta-solana`: Solana mainnet-beta only.
 
 Both connectors route exact-input (`SELL`) spot swaps. They do not expose AMM/CLMM pool operations, perpetuals, or lending through Gateway's Router interface.
