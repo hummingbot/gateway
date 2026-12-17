@@ -57,7 +57,7 @@ export async function quoteSwap(
   }
   if (!quote) throw lastError instanceof Error ? lastError : new Error('No configured SPARTA EVM provider returned a quote.');
 
-  if (quote.chainId !== ethereum.chainId || quote.sellToken.toLowerCase() !== sellInfo.address.toLowerCase() || quote.buyToken.toLowerCase() !== buyInfo.address.toLowerCase()) {
+  if (quote.chainId !== ethereum.chainId || quote.sellToken.toLowerCase() !== sellInfo.address.toLowerCase() || quote.buyToken.toLowerCase() !== buyInfo.address.toLowerCase() || quote.sellAmount !== amountRaw) {
     throw httpErrors.badRequest('SPARTA quote chain or token pair does not match this Gateway request.');
   }
   if (!providers.includes(quote.provider)) throw httpErrors.badRequest('SPARTA returned an upstream provider that is not enabled in Gateway configuration.');
