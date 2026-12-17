@@ -36,6 +36,8 @@ export interface SpartaSolanaQuote {
 export interface SpartaSolanaSwapBuild {
   transaction: string;
   lastValidBlockHeight?: number;
+  minOutAmount?: string;
+  otherAmountThreshold?: string;
   [key: string]: unknown;
 }
 
@@ -140,6 +142,7 @@ export class Sparta {
     tokenOut: string;
     taker: string;
     slippageBps: number;
+    minOutAmount: string;
   }): Promise<SpartaSolanaSwapBuild> {
     return this.request('Solana swap build', () =>
       this.client.post<SpartaSolanaSwapBuild>('/api/v1/defi/solana/jupiter/swap-instructions', {
@@ -148,6 +151,7 @@ export class Sparta {
         token_out: params.tokenOut,
         taker: params.taker,
         slippage_bps: params.slippageBps,
+        min_out_amount: params.minOutAmount,
       }),
     );
   }
