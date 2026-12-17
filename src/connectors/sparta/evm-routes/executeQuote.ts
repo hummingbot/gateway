@@ -19,7 +19,9 @@ export async function executeQuote(walletAddress: string, network: string, quote
 
   const ethereum = await Ethereum.getInstance(network);
   const wallet = await ethereum.getWallet(walletAddress);
-  if (quote.spender && quote.sellToken !== ethereum.nativeTokenSymbol && quote.sellToken.toLowerCase() !== '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee') {
+  const isNativeSell = quote.sellToken === ethereum.nativeTokenSymbol || quote.sellToken.toLowerCase() === '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+  if (!isNativeSell && !quote.spender) throw httpErrors.badRequest('SPARTA quote is missing the required token spender.');
+  if (quote.spender && !isNativeSell) {
     const sellToken = await ethereum.getToken(quote.sellToken);
     if (!sellToken) throw httpErrors.badRequest('SPARTA sell token is not recognized by Gateway.');
     const tokenContract = ethereum.getContract(quote.sellToken, wallet);
