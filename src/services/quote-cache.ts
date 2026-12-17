@@ -6,47 +6,38 @@ interface CachedQuote {
   request: any;
 }
 
-/**
- * Global quote cache for router and launch quotes across all connectors.
- *
- * Every quote is stored under the connector that priced it and is only handed back to
- * that connector: a quoteId from one connector must never execute through another's
- * route, whose cached shape and signing path it does not match.
- */
 class QuoteCache {
   private static instance: QuoteCache;
   private cache: Map<string, CachedQuote>;
 
-  private constructor() {
-    this.cache = new Map();
-  }
+  private constructor() { this.cache = new Map(); }
 
   public static getInstance(): QuoteCache {
-    if (!QuoteCache.instance) {
-      QuoteCache.instance = new QuoteCache();
-    }
+    if (!QuoteCache.instance) QuoteCache.instance = new QuoteCache();
     return QuoteCache.instance;
   }
 
-  /**
-   * The quote `connector` cached under `quoteId`, or null when there is none — including
-   * when the quoteId belongs to a different connector.
-   */
   public get(quoteId: string, connector: string): any | null {
     const cached = this.cache.get(quoteId);
-    if (!cached || cached.connector !== connector) {
-      return null;
-    }
-    return cached.quote;
+    return !cached || cached.connector !== connector ? null : cached.quote;
   }
 
-  /** The request stored alongside `connector`'s quote, or null when there is none. */
   public getRequest(quoteId: string, connector: string): any | null {
     const cached = this.cache.get(quoteId);
-    if (!cached || cached.connector !== connector) {
-      return null;
-    }
-    return cached.request;
+    return !cached || cached.connector !== connector ? null : cached.request;
+  }
+
+  /**
+   * Atomically consumes a quote before any asynchronous execution work begins.
+   * A second request for the same quoteId cannot obtain the quote and therefore
+   * cannot broadcast a duplicate swap. Failed attempts require a fresh quote.
+   */
+  public take(quoteId: string, connector: string): { quote: any; request: any } | null {
+    const cached = this.cache.get(quoteId);
+    if (!cached || cached.connector !== connector) return null;
+    this.cache.delete(quoteId);
+    logger.debug(`Quote cache: Claimed ${connector} quote ${quoteId} for one-time execution`);
+    return { quote: cached.quote, request: cached.request };
   }
 
   public set(quoteId: string, connector: string, quote: any, request: any = {}): void {
@@ -55,9 +46,7 @@ class QuoteCache {
   }
 
   public delete(quoteId: string): void {
-    if (this.cache.delete(quoteId)) {
-      logger.debug(`Quote cache: Deleted quote ${quoteId}`);
-    }
+    if (this.cache.delete(quoteId)) logger.debug(`Quote cache: Deleted quote ${quoteId}`);
   }
 }
 
