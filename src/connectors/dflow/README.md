@@ -62,3 +62,10 @@ rotate it if it is ever exposed.
 - Quote endpoint reference: https://pond.dflow.net/resources/trading-api/imperative/quote
 - Swap endpoint reference: https://pond.dflow.net/resources/trading-api/imperative/swap
 - API key guide: https://pond.dflow.net/build/recipes/api-keys
+
+## Platform fee
+
+A swap carries Hummingbot's 1 bps platform fee, taken inside the route (`platformFeeBps`
+and `platformFeeMode` on the quote, `feeAccount` on the swap). It is paid to the fee
+wallet's token account for the input token, else the output token. A swap in tokens the
+fee wallet has no account for carries no fee. See `src/chains/solana/solana-platform-fee.ts`.

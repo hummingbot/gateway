@@ -2,6 +2,7 @@ import { Wallet } from '@coral-xyz/anchor';
 import { VersionedTransaction } from '@solana/web3.js';
 
 import { Solana } from '../../chains/solana/solana';
+import { PLATFORM_FEE_BPS, PLATFORM_FEE_WALLET, platformFeeAccount } from '../../chains/solana/solana-platform-fee';
 import { getSolanaNetworkConfig } from '../../chains/solana/solana.config';
 import { httpErrors } from '../../services/error-handler';
 import { createHttpClient, HttpClient, HttpClientError } from '../../services/http-client';
@@ -55,6 +56,10 @@ interface QuoteResponse {
   routePlan: any[];
   contextSlot: number;
   timeTaken: number;
+  // Not Jupiter's: the account this quote's platform fee is paid to, kept with the quote
+  // so the swap is built with the account the quote was priced for. Absent on a quote
+  // that carries no fee.
+  feeAccount?: string;
 }
 
 interface SwapResponse {
@@ -223,9 +228,27 @@ export class Jupiter {
       `Jupiter quote: ${inputToken.symbol}->${outputToken.symbol}, amount=${amount}, slippagePct=${effectiveSlippagePct}% (${slippageBps} bps), swapMode=${swapMode}, onlyDirectRoutes=${onlyDirectRoutes}, restrictIntermediateTokens=${restrictIntermediateTokens}`,
     );
 
+    // The platform fee rides inside the route: `platformFeeBps` here, `feeAccount` on the
+    // swap. Jupiter takes the fee of an ExactOut swap in the input mint only.
+    const fee = await platformFeeAccount(
+      this.solana.connection,
+      inputToken.address,
+      outputToken.address,
+      swapMode === 'ExactOut',
+    );
+    const feeAccount = fee?.account;
+    if (feeAccount) {
+      logger.info(`Jupiter quote carries the ${PLATFORM_FEE_BPS} bps platform fee, paid to ${feeAccount}`);
+    } else {
+      logger.info(
+        `Jupiter quote carries no platform fee: ${PLATFORM_FEE_WALLET} has no usable token account for ${inputToken.symbol} or ${outputToken.symbol}`,
+      );
+    }
+
     // Build query parameters for the REST API
     // Note: maxAccounts parameter has been deprecated
     const params = {
+      ...(feeAccount && { platformFeeBps: PLATFORM_FEE_BPS.toString() }),
       inputMint: inputToken.address,
       outputMint: outputToken.address,
       amount: quoteAmount,
@@ -249,7 +272,7 @@ export class Jupiter {
       }
 
       logger.debug('Got Jupiter quote:', quote);
-      return quote;
+      return feeAccount ? { ...quote, feeAccount } : quote;
     } catch (error) {
       // A rate limit is not a routing failure - let it through untouched so the
       // caller reports throttling rather than "no route found".
@@ -319,8 +342,10 @@ export class Jupiter {
 
     for (let attempt = 1; attempt <= retryCount; attempt++) {
       try {
+        const { feeAccount, ...quoteResponse } = quote;
         const swapRequest = {
-          quoteResponse: quote,
+          quoteResponse,
+          ...(feeAccount && { feeAccount }),
           userPublicKey: wallet.publicKey.toBase58(),
           dynamicComputeUnitLimit: true,
           prioritizationFeeLamports: {
@@ -403,8 +428,10 @@ export class Jupiter {
 
     for (let attempt = 1; attempt <= retryCount; attempt++) {
       try {
+        const { feeAccount, ...quoteResponse } = quote;
         const swapRequest = {
-          quoteResponse: quote,
+          quoteResponse,
+          ...(feeAccount && { feeAccount }),
           userPublicKey: walletAddress, // Use the hardware wallet address directly
           dynamicComputeUnitLimit: true,
           prioritizationFeeLamports: {

@@ -1,6 +1,7 @@
 import { VersionedTransaction } from '@solana/web3.js';
 
 import { Solana } from '../../chains/solana/solana';
+import { PLATFORM_FEE_BPS, PLATFORM_FEE_WALLET, platformFeeAccount } from '../../chains/solana/solana-platform-fee';
 import { getSolanaNetworkConfig } from '../../chains/solana/solana.config';
 import { createHttpClient, HttpClient, HttpClientError } from '../../services/http-client';
 import { logger } from '../../services/logger';
@@ -26,6 +27,10 @@ export interface DFlowQuoteResponse {
   routePlan: any[];
   contextSlot?: number;
   requestId?: string;
+  // Not DFlow's: the account this quote's platform fee is paid to, kept with the quote
+  // so the swap is built with the account the quote was priced for. Absent on a quote
+  // that carries no fee.
+  feeAccount?: string;
 }
 
 interface DFlowSwapResponse {
@@ -120,14 +125,27 @@ export class DFlow {
       slippageBps: slippageBps.toString(),
     };
 
-    logger.info(`DFlow quote: ${inputMint} -> ${outputMint}, amountRaw=${amountRaw}, slippageBps=${slippageBps}`);
+    // The platform fee rides inside the route: `platformFeeBps` and `platformFeeMode`
+    // here, `feeAccount` on the swap (https://pond.dflow.net/build/trading/platform-fees).
+    const fee = await platformFeeAccount(this.solana.connection, inputMint, outputMint);
+    if (fee) {
+      params.platformFeeBps = PLATFORM_FEE_BPS.toString();
+      params.platformFeeMode = fee.mode;
+    }
+
+    logger.info(
+      `DFlow quote: ${inputMint} -> ${outputMint}, amountRaw=${amountRaw}, slippageBps=${slippageBps}, ` +
+        (fee
+          ? `${PLATFORM_FEE_BPS} bps platform fee paid to ${fee.account}`
+          : `no platform fee (${PLATFORM_FEE_WALLET} has no usable token account for either mint)`),
+    );
 
     try {
       const response = await this.httpClient.get<DFlowQuoteResponse>('/quote', { params });
       if (!response.data) {
         throw new Error('Unable to get quote - empty response');
       }
-      return response.data;
+      return fee ? { ...response.data, feeAccount: fee.account } : response.data;
     } catch (error) {
       if (error instanceof HttpClientError) {
         logger.error('DFlow API error:', error.message);
@@ -148,11 +166,13 @@ export class DFlow {
    */
   public async buildSwapTransactionUnsigned(
     walletAddress: string,
-    quoteResponse: DFlowQuoteResponse,
+    quote: DFlowQuoteResponse,
   ): Promise<VersionedTransaction> {
+    const { feeAccount, ...quoteResponse } = quote;
     const swapRequest: Record<string, any> = {
       userPublicKey: walletAddress,
       quoteResponse,
+      ...(feeAccount && { feeAccount }),
       dynamicComputeUnitLimit: this.config.dynamicComputeUnitLimit,
     };
     if (this.config.computeUnitPriceMicroLamports > 0) {
