@@ -44,11 +44,18 @@ export async function quoteSwap(
     slippageBps: Math.max(1, Math.min(5000, Math.round(slippagePct * 100))),
   });
 
+  if (quote.chainId !== ethereum.chainId || quote.sellToken.toLowerCase() !== sellInfo.address.toLowerCase() || quote.buyToken.toLowerCase() !== buyInfo.address.toLowerCase()) {
+    throw httpErrors.badRequest('SPARTA quote chain or token pair does not match this Gateway request.');
+  }
+  if (quote.provider !== provider) throw httpErrors.badRequest('SPARTA returned a different upstream provider than the configured provider.');
   if (quote.indicative || !quote.tx?.to || !quote.tx.data) {
     throw httpErrors.badRequest('SPARTA did not return an executable transaction for this wallet.');
   }
   if (!utils.isAddress(quote.tx.to) || (quote.spender && !utils.isAddress(quote.spender))) {
     throw httpErrors.badRequest('SPARTA returned an invalid transaction target or spender.');
+  }
+  if (sellInfo.address !== ethereum.nativeTokenSymbol && !quote.spender) {
+    throw httpErrors.badRequest('SPARTA did not return a token approval spender; refusing an unexecutable quote.');
   }
   const amountIn = Number(utils.formatUnits(quote.sellAmount, sellInfo.decimals));
   const amountOut = Number(utils.formatUnits(quote.buyAmount, buyInfo.decimals));
