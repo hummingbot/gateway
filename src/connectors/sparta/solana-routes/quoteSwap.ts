@@ -20,6 +20,7 @@ export async function quoteSwap(
 ): Promise<Static<typeof JupiterQuoteSwapResponse>> {
   if (network !== 'mainnet-beta') throw httpErrors.badRequest('SPARTA partner Solana routing is available on mainnet-beta only.');
   if (side !== 'SELL') throw httpErrors.badRequest('SPARTA partner Solana routing currently supports SELL (exact-input) swaps only.');
+  if (!Number.isFinite(amount) || amount <= 0) throw httpErrors.badRequest('Swap amount must be a positive number.');
   const solana = await Solana.getInstance(network);
   const input = await solana.getToken(baseToken);
   const output = await solana.getToken(quoteToken);
@@ -31,7 +32,7 @@ export async function quoteSwap(
     amountIn, tokenIn: input.address, tokenOut: output.address, taker: walletAddress,
     slippageBps: Math.max(10, Math.min(5000, Math.round(slippagePct * 100))),
   });
-  if (quote.inputMint !== input.address || quote.outputMint !== output.address || !/^\d+$/.test(quote.inAmount) || !/^\d+$/.test(quote.outAmount)) {
+  if (quote.inputMint !== input.address || quote.outputMint !== output.address || !/^\d+$/.test(quote.inAmount) || !/^\d+$/.test(quote.outAmount) || BigInt(quote.inAmount) <= 0n || BigInt(quote.outAmount) <= 0n) {
     throw httpErrors.badRequest('SPARTA returned a malformed quote or a different Solana token pair.');
   }
   const inAmount = Number(quote.inAmount) / Math.pow(10, input.decimals);
