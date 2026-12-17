@@ -84,7 +84,7 @@ export class Sparta {
     }
   }
 
-  public getEvmQuote(params: {
+  public async getEvmQuote(params: {
     provider: '0x' | 'lifi';
     chainId: number;
     sell: string;
@@ -102,9 +102,11 @@ export class Sparta {
       taker: params.taker,
       slippageBps: String(params.slippageBps),
     });
-    return this.request('EVM quote', () =>
-      this.client.get<SpartaEvmQuote>('/api/v1/evm/quote', { params: Object.fromEntries(query.entries()) }),
+    const result = await this.request<{ quote?: SpartaEvmQuote; unavailable?: { code?: string; message?: string }; error?: string }>('EVM quote', () =>
+      this.client.get('/api/v1/evm/quote', { params: Object.fromEntries(query.entries()) }),
     );
+    if (!result.quote) throw new Error(result.unavailable?.message || result.error || 'SPARTA returned no executable EVM quote.');
+    return result.quote;
   }
 
   public getSolanaQuote(params: {
@@ -128,7 +130,7 @@ export class Sparta {
     );
   }
 
-  public buildSolanaSwap(params: {
+  public async buildSolanaSwap(params: {
     amountIn: string;
     tokenIn: string;
     tokenOut: string;
