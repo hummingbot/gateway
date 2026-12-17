@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { Solana } from '../../../chains/solana/solana';
 import { httpErrors } from '../../../services/error-handler';
 import { quoteCache } from '../../../services/quote-cache';
+import { toRawAmount } from '../../../services/raw-amount';
 import { JupiterQuoteSwapResponse } from '../../jupiter/schemas';
 import { SpartaConfig } from '../sparta.config';
 import { Sparta } from '../sparta';
@@ -24,7 +25,7 @@ export async function quoteSwap(
   if (!input || !output) throw httpErrors.badRequest('Token not found for SPARTA Solana quote.');
   if (!takerAddress) throw httpErrors.badRequest('A wallet address is required for a SPARTA partner Solana quote.');
   const walletAddress = takerAddress;
-  const amountIn = BigInt(Math.floor(amount * Math.pow(10, input.decimals))).toString();
+  const amountIn = toRawAmount(amount, input.decimals);
   const quote = await Sparta.getInstance().getSolanaQuote({
     amountIn, tokenIn: input.address, tokenOut: output.address, taker: walletAddress,
     slippageBps: Math.max(10, Math.min(5000, Math.round(slippagePct * 100))),
