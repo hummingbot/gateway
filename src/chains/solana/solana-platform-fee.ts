@@ -21,7 +21,7 @@ export interface PlatformFeeAccount {
  * The token account a swap's platform fee is paid to: PLATFORM_FEE_WALLET's associated
  * token account for the input mint, else for the output mint (never the output mint with
  * `inputMintOnly`). An account that does not exist or is frozen, and a mint with a
- * transfer hook, cannot take the fee; with no usable account the swap carries no fee (null).
+ * transfer hook program, cannot take the fee; with no usable account the swap carries no fee (null).
  */
 export async function platformFeeAccount(
   connection: Connection,
@@ -40,7 +40,9 @@ export async function platformFeeAccount(
   sides.forEach(({ mint, mode }, i) => {
     const info = mintInfos[i];
     if (!info) return;
-    if (getTransferHook(unpackMint(mint, info, info.owner))) return;
+    // A mint can carry the extension with no hook program set (PYUSD, USDG): that mint has no hook.
+    const hook = getTransferHook(unpackMint(mint, info, info.owner));
+    if (hook && !hook.programId.equals(PublicKey.default)) return;
     candidates.push({
       account: getAssociatedTokenAddressSync(mint, feeWallet, false, info.owner),
       programId: info.owner,
