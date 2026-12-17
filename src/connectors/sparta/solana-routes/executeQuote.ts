@@ -22,7 +22,9 @@ export async function executeQuote(walletAddress: string, network: string, quote
     amountIn, tokenIn: input.address, tokenOut: output.address, taker: walletAddress,
     slippageBps: Math.max(10, Math.min(5000, Math.round(Number(request.slippagePct ?? SpartaConfig.config.slippagePct) * 100))),
   });
-  if (!built.transaction) throw httpErrors.badRequest('SPARTA did not return a serialized unsigned Solana transaction.');
+  if (!built.transaction || built.inputMint && built.inputMint !== input.address || built.outputMint && built.outputMint !== output.address) {
+    throw httpErrors.badRequest('SPARTA did not return a valid unsigned transaction for the quoted Solana pair.');
+  }
   const transaction = VersionedTransaction.deserialize(Buffer.from(built.transaction, 'base64'));
   const solana = await Solana.getInstance(network);
   const { signature } = await solana.sendAndConfirmTransactionForWallet(transaction, walletAddress);
