@@ -13,6 +13,7 @@ export async function executeQuote(walletAddress: string, network: string, quote
   const quote = quoteCache.get(quoteId, 'sparta-solana') as any;
   const request = quoteCache.getRequest(quoteId, 'sparta-solana');
   if (!quote || !request) throw httpErrors.badRequest('SPARTA Solana quote not found or expired.');
+  if (request.network !== network) throw httpErrors.badRequest('SPARTA quote belongs to a different Solana network. Request a fresh quote.');
   if (request.walletAddress !== walletAddress) throw httpErrors.badRequest('The wallet must match the wallet used to create this SPARTA quote.');
   const input = request.input;
   const output = request.output;
