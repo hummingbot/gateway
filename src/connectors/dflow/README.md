@@ -35,6 +35,10 @@ With a key configured, the connector switches to the production endpoint
 Treat the key as a credential: keep it out of version control (`conf/` is gitignored) and
 rotate it if it is ever exposed.
 
+Each Gateway user enters their own key; none ships with Gateway. If DFlow rejects the key
+(HTTP 401 or 403) or the rate limit is hit (HTTP 429), the quote and swap routes return that
+status with a message that names `dflow.apiKey`, not "no route found".
+
 ## Configuration (`conf/connectors/dflow.yml`)
 
 | Field | Description |

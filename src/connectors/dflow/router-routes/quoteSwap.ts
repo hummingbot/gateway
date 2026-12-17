@@ -46,6 +46,10 @@ export async function quoteSwap(
     try {
       quoteResponse = await dflow.getQuote(inputToken.address, outputToken.address, amountRaw, slippageBps);
     } catch (error) {
+      // The API key and the rate limit are not routing failures: keep their own status.
+      if (error?.code === 'RATE_LIMITED' || [429, 401, 403].includes(error?.statusCode)) {
+        throw error;
+      }
       const route = attemptedRoute(side, sanitizeString(baseToken), sanitizeString(quoteToken));
       throw httpErrors.noRouteFound(`No route found for ${route}. ${error?.message || error}`);
     }
