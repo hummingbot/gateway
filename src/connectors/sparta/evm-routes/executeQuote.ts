@@ -10,6 +10,8 @@ export async function executeQuote(walletAddress: string, network: string, quote
   const quote = quoteCache.get(quoteId, 'sparta-evm') as SpartaEvmQuote | undefined;
   const request = quoteCache.getRequest(quoteId, 'sparta-evm');
   if (!quote || !request) throw httpErrors.badRequest('SPARTA quote not found or expired.');
+  if (request.network !== network) throw httpErrors.badRequest('SPARTA quote belongs to a different network. Request a fresh quote.');
+  if (!quote.fetchedAt || Date.now() - quote.fetchedAt > 30000) throw httpErrors.badRequest('SPARTA quote expired. Request a fresh quote before execution.');
   if (request.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()) {
     throw httpErrors.badRequest('The wallet must match the wallet used to create this SPARTA quote.');
   }
