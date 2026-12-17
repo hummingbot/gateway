@@ -9,6 +9,7 @@ import { Sparta } from '../sparta';
 import { SpartaConfig } from '../sparta.config';
 
 export async function executeQuote(walletAddress: string, network: string, quoteId: string): Promise<SwapExecuteResponseType> {
+  if (network !== 'mainnet-beta') throw httpErrors.badRequest('SPARTA partner Solana routing is available on mainnet-beta only.');
   const quote = quoteCache.get(quoteId, 'sparta-solana') as any;
   const request = quoteCache.getRequest(quoteId, 'sparta-solana');
   if (!quote || !request) throw httpErrors.badRequest('SPARTA Solana quote not found or expired.');
