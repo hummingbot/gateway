@@ -1,7 +1,8 @@
 import { Token, CurrencyAmount, TradeType, Percent } from '@pancakeswap/sdk';
-import { PoolType } from '@pancakeswap/smart-router';
+import { PoolType, V3_QUOTER_ADDRESSES } from '@pancakeswap/smart-router';
 import { computePairAddress } from '@pancakeswap/v2-sdk';
-import { BigNumber, Contract } from 'ethers';
+import { abi as quoterAbi } from '@pancakeswap/v3-periphery/artifacts/contracts/interfaces/IQuoterV2.sol/IQuoterV2.json';
+import { BigNumber, Contract, utils } from 'ethers';
 
 import { UniversalRouterService } from '../../../src/connectors/pancakeswap/universal-router';
 
@@ -82,5 +83,93 @@ describe('UniversalRouterService (pancakeswap)', () => {
     await expect(
       universalRouter.getQuote(WBNB, USDC, amount, TradeType.EXACT_INPUT, quoteOptions([PoolType.V2, PoolType.V3])),
     ).rejects.toThrow('No routes found for WBNB -> USDC');
+  });
+});
+
+// #777: the router found a live V3 pool, then failed to quote it if there was no V2 pair.
+// Run the real smart router, with only pool reads and the two Multicall RPCs stubbed.
+describe('PancakeSwap V3 router on BSC', () => {
+  const usdt = new Token(56, '0x55d398326f99059fF775485246999027B3197955', 18, 'USDT');
+  const usdc = new Token(56, '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', 18, 'USDC');
+  const pool = '0x92b7807bF19b7DDdf89b706143896d05228f3121';
+  const sqrtPriceX96 = BigNumber.from(2).pow(96);
+  const quoter = new utils.Interface(quoterAbi);
+  const multicall = new utils.Interface([
+    'function gasLeft() view returns (uint256)',
+    'function multicallWithGasLimitation((address target,uint256 gasLimit,bytes callData)[] calls,uint256) returns (uint256,(bool,uint256,bytes)[],uint256)',
+  ]);
+  const options = { ...quoteOptions([PoolType.V2, PoolType.V3]), maxSplits: 1 };
+
+  const setup = ({ failQuoter = false, includeV2 = false } = {}) => {
+    const pair = computePairAddress({
+      factoryAddress: '0xcA143Ce32Fe78f1f7019d7d551a6402fC5350c73',
+      tokenA: usdt,
+      tokenB: usdc,
+    });
+    const liquidity = utils.parseEther('1000000');
+    (Contract as unknown as jest.Mock).mockImplementation((address: string) => {
+      if (address === pool) {
+        return { liquidity: async () => liquidity, slot0: async () => [sqrtPriceX96, 0, 0, 0, 0, 0, true] };
+      }
+      if (includeV2 && address === pair) {
+        return { getReserves: async () => [liquidity, liquidity, 0], token0: async () => usdt.address };
+      }
+      return emptyAddress();
+    });
+
+    const requests = jest.fn();
+    const call = async ({ data }) => {
+      if (data === multicall.getSighash('gasLeft')) {
+        return multicall.encodeFunctionResult('gasLeft', [100000000]);
+      }
+      const [batch] = multicall.decodeFunctionData('multicallWithGasLimitation', data);
+      const results = batch.map(({ target, callData }) => {
+        const { name, args } = quoter.parseTransaction({ data: callData });
+        requests(target, name, args[0]);
+        if (failQuoter) return [false, 100000, '0x'];
+        // Deterministic prices for each fraction of the amount requested by SmartRouter.
+        const quoted = args[1].mul(name === 'quoteExactInput' ? 99 : 101).div(100);
+        return [true, 100000, quoter.encodeFunctionResult(name, [quoted, [sqrtPriceX96], [1], 100000])];
+      });
+      return multicall.encodeFunctionResult('multicallWithGasLimitation', [123, results, results.length - 1]);
+    };
+    const provider = { call, getGasPrice: async () => BigNumber.from('1000000000') };
+    return { router: new UniversalRouterService(provider as any, 56, 'bsc'), requests };
+  };
+
+  it.each([
+    ['quoteExactInput', TradeType.EXACT_INPUT, '100', '99'],
+    ['quoteExactOutput', TradeType.EXACT_OUTPUT, '101', '100'],
+  ] as const)('uses %s when there is no V2 pair', async (method, tradeType, amountIn, amountOut) => {
+    const { router, requests } = setup();
+    const exactIn = tradeType === TradeType.EXACT_INPUT;
+    const amount = CurrencyAmount.fromRawAmount(exactIn ? usdt : usdc, utils.parseEther('100').toString());
+    const quote = await router.getQuote(usdt, usdc, amount, tradeType, options);
+
+    // The quoter expects the path in reverse for exact output.
+    const [first, last] = exactIn ? [usdt, usdc] : [usdc, usdt];
+    const path = utils.solidityPack(['address', 'uint24', 'address'], [first.address, 100, last.address]);
+    expect(requests).toHaveBeenCalledWith(V3_QUOTER_ADDRESSES[56], method, path);
+    expect(quote.trade.inputAmount.toExact()).toBe(amountIn);
+    expect(quote.trade.outputAmount.toExact()).toBe(amountOut);
+    expect(quote.trade.routes[0].pools[0]).toMatchObject({ type: PoolType.V3, address: pool, tick: 0 });
+    expect(quote.methodParameters.calldata).toMatch(/^0x[0-9a-f]+$/i);
+  });
+
+  it('does not fabricate a V3 quote when the quoter reverts', async () => {
+    const { router, requests } = setup({ failQuoter: true });
+    const amount = CurrencyAmount.fromRawAmount(usdt, utils.parseEther('100').toString());
+    await expect(router.getQuote(usdt, usdc, amount, TradeType.EXACT_INPUT, options)).rejects.toThrow(
+      'Cannot find a valid swap route',
+    );
+    expect(requests).toHaveBeenCalled();
+  });
+
+  it('still returns a valid V2 route when the V3 quoter reverts', async () => {
+    const { router, requests } = setup({ failQuoter: true, includeV2: true });
+    const amount = CurrencyAmount.fromRawAmount(usdt, utils.parseEther('100').toString());
+    const quote = await router.getQuote(usdt, usdc, amount, TradeType.EXACT_INPUT, options);
+    expect(requests).toHaveBeenCalled();
+    expect(quote.trade.routes[0].pools[0].type).toBe(PoolType.V2);
   });
 });
