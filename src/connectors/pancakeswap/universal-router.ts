@@ -12,9 +12,9 @@ import {
 } from '@pancakeswap/smart-router';
 import { Pair as V2Pair, computePairAddress } from '@pancakeswap/v2-sdk';
 import IPancakeswapV3Pool from '@pancakeswap/v3-core/artifacts/contracts/PancakeV3Pool.sol/PancakeV3Pool.json';
-import { Pool as V3Pool, FeeAmount, computePoolAddress, nearestUsableTick, TICK_SPACINGS } from '@pancakeswap/v3-sdk';
+import { Pool as V3Pool, FeeAmount, computePoolAddress } from '@pancakeswap/v3-sdk';
 import { BigNumber, Contract } from 'ethers';
-import { Address } from 'viem';
+import { Address, createPublicClient, defineChain, http } from 'viem';
 
 import { Ethereum } from '../../chains/ethereum/ethereum';
 import { logger } from '../../services/logger';
@@ -24,6 +24,7 @@ import {
   getPancakeswapV2FactoryAddress,
   getPancakeswapV3PoolDeployerAddress,
 } from './pancakeswap.contracts';
+import { PancakeswapV3PoolContract, PancakeswapV3TickDataProvider } from './pancakeswap.tick-provider';
 
 // Common fee tiers for V3
 const V3_FEE_TIERS = [FeeAmount.LOWEST, FeeAmount.LOW, FeeAmount.MEDIUM, FeeAmount.HIGH];
@@ -197,12 +198,22 @@ export class UniversalRouterService {
       throw new Error(`No routes found for ${tokenIn.symbol} -> ${tokenOut.symbol}`);
     }
 
-    // const publicClient = createPublicClient({
-    //   chain: ethereum.chainId as unknown as Chain, // or the equivalent constant for BNB Chain
-    //   transport: http(ethereum.rpcUrl),
-    // });
+    // SmartRouter quotes V3 routes on-chain through a viem client (QuoterV2 +
+    // multicall). With onChainProvider undefined every V3 quote fails and a
+    // V3-only pair reports "Cannot find a valid swap route".
+    const ethereum = await this.getEthereum();
+    const chain = defineChain({
+      id: ethereum.chainId,
+      name: this.network,
+      nativeCurrency: { name: 'Native', symbol: 'NATIVE', decimals: 18 },
+      rpcUrls: { default: { http: [ethereum.rpcUrl] } },
+    });
+    const publicClient = createPublicClient({
+      chain,
+      transport: http(ethereum.rpcUrl),
+    });
     const quoteProvider = SmartRouter.createQuoteProvider({
-      onChainProvider: undefined,
+      onChainProvider: () => publicClient as any,
     });
 
     const gasPriceWei = async (): Promise<bigint> => {
@@ -334,25 +345,18 @@ export class UniversalRouterService {
         const sqrtPriceX96 = slot0[0];
         const tick = slot0[1];
 
-        // Create minimal tick data around current tick
-        const tickSpacing = TICK_SPACINGS[fee];
-        const numSurroundingTicks = 300; // Number of ticks on each side
-
-        const minTick = nearestUsableTick(tick - numSurroundingTicks * tickSpacing, tickSpacing);
-        const maxTick = nearestUsableTick(tick + numSurroundingTicks * tickSpacing, tickSpacing);
-
-        // Create tick data - for simplicity, assume all ticks have liquidity
-        const ticks = [];
-        for (let i = minTick; i <= maxTick; i += tickSpacing) {
-          ticks.push({
-            index: i,
-            liquidityNet: 0,
-            liquidityGross: 1,
-          });
-        }
-
-        // Create pool instance with tick data
-        const pool = new V3Pool(tokenA, tokenB, fee, sqrtPriceX96.toString(), liquidity.toString(), tick, ticks);
+        // Create the pool with the pool's real tick data. Fabricating a window of
+        // zero-liquidityNet ticks made the smart router price every V3-only pair as
+        // unroutable; the provider reads tickBitmap/ticks lazily during the quote.
+        const pool = new V3Pool(
+          tokenA,
+          tokenB,
+          fee,
+          sqrtPriceX96.toString(),
+          liquidity.toString(),
+          tick,
+          new PancakeswapV3TickDataProvider(poolContract as unknown as PancakeswapV3PoolContract),
+        );
 
         // Keep track of pool with best liquidity
         if (liquidity.gt(bestLiquidity)) {

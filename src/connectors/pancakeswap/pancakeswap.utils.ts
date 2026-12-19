@@ -137,14 +137,21 @@ export async function getFullTokenFromSymbol(
 }
 
 /**
- * Creates a Pancakeswap V3 Pool instance with a tick data provider
+ * Creates a Pancakeswap V3 Pool instance around a caller-supplied tick data provider.
+ *
+ * The provider is required: this helper used to install a fabricated one that reported
+ * zero net liquidity at every tick, which silently priced swaps as if the pool's active
+ * liquidity never ended. Callers must pass a real provider, for example
+ * PancakeswapV3TickDataProvider from ./pancakeswap.tick-provider.
+ *
  * @param tokenA The first token in the pair
  * @param tokenB The second token in the pair
  * @param fee The fee for the pool
  * @param sqrtPriceX96 The square root price as a Q64.96
  * @param liquidity The liquidity of the pool
  * @param tick The current tick of the pool
- * @returns A V3Pool instance with a tick data provider
+ * @param tickDataProvider On-chain tick data for the pool
+ * @returns A V3Pool instance with the supplied tick data provider
  */
 export function getPancakeswapV3PoolWithTickProvider(
   tokenA: Token,
@@ -153,31 +160,18 @@ export function getPancakeswapV3PoolWithTickProvider(
   sqrtPriceX96: string,
   liquidity: string,
   tick: number,
+  tickDataProvider: PancakeswapV3TickProvider,
 ): V3Pool {
-  return new V3Pool(
-    tokenA,
-    tokenB,
-    fee,
-    sqrtPriceX96,
-    liquidity,
-    tick,
-    // Add a tick data provider to make SDK operations work
-    {
-      async getTick(index) {
-        return {
-          index,
-          liquidityNet: 0,
-          liquidityGross: 0,
-        };
-      },
-      async nextInitializedTickWithinOneWord(tick, lte, tickSpacing) {
-        // Always return a valid result to prevent errors
-        // Use the direction parameter (lte) to determine which way to go
-        const nextTick = lte ? tick - tickSpacing : tick + tickSpacing;
-        return [nextTick, false];
-      },
-    },
-  );
+  if (!tickDataProvider) {
+    throw new Error('getPancakeswapV3PoolWithTickProvider requires an on-chain tick data provider');
+  }
+  return new V3Pool(tokenA, tokenB, fee, sqrtPriceX96, liquidity, tick, tickDataProvider);
+}
+
+/** The tick reads @pancakeswap/v3-sdk's Pool performs while pricing a trade. */
+export interface PancakeswapV3TickProvider {
+  getTick(tick: number): Promise<{ index: number; liquidityNet: bigint; liquidityGross?: bigint }>;
+  nextInitializedTickWithinOneWord(tick: number, lte: boolean, tickSpacing: number): Promise<[number, boolean]>;
 }
 
 /**
