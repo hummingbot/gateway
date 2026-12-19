@@ -23,6 +23,7 @@ import {
   getPancakeswapV3QuoterV2ContractAddress,
   getPancakeswapV3FactoryAddress,
 } from './pancakeswap.contracts';
+import { PancakeswapV3PoolContract, PancakeswapV3TickDataProvider } from './pancakeswap.tick-provider';
 import { isValidV2Pool, isValidV3Pool } from './pancakeswap.utils';
 import { UniversalRouterService } from './universal-router';
 
@@ -349,7 +350,10 @@ export class Pancakeswap {
 
       const [sqrtPriceX96, tick] = slot0;
 
-      // Create the pool with a tick data provider to avoid 'No tick data provider' error
+      // Create the pool with an on-chain tick data provider. Pricing a trade that
+      // crosses a tick needs the pool's real tickBitmap and liquidityNet; the old
+      // fabricated provider reported zero net liquidity at every tick and priced the
+      // swap as if the active liquidity never ran out.
       return new V3Pool(
         tokenAObj,
         tokenBObj,
@@ -357,22 +361,7 @@ export class Pancakeswap {
         sqrtPriceX96.toString(),
         liquidity.toString(),
         tick,
-        // Add a tick data provider to make SDK operations work
-        {
-          async getTick(index) {
-            return {
-              index,
-              liquidityNet: 0,
-              liquidityGross: 0,
-            };
-          },
-          async nextInitializedTickWithinOneWord(tick, lte, tickSpacing) {
-            // Always return a valid result to prevent errors
-            // Use the direction parameter (lte) to determine which way to go
-            const nextTick = lte ? tick - tickSpacing : tick + tickSpacing;
-            return [nextTick, false];
-          },
-        },
+        new PancakeswapV3TickDataProvider(poolContract as unknown as PancakeswapV3PoolContract),
       );
     } catch (error) {
       logger.error(`Error getting V3 pool: ${error.message}`);
