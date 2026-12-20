@@ -5,7 +5,11 @@ import fse from 'fs-extra';
 
 import { ChainstackService } from '../../rpc/chainstack-service';
 import { InfuraService } from '../../rpc/infura-service';
-import { createRateLimitAwareEthereumProvider, rateLimitAwareConnection } from '../../rpc/rpc-connection-interceptor';
+import {
+  createRateLimitAwareEthereumProvider,
+  isReadTimeoutError,
+  rateLimitAwareConnection,
+} from '../../rpc/rpc-connection-interceptor';
 import { RPCProvider } from '../../rpc/rpc-provider-base';
 import { TokenValue, tokenValueToString } from '../../services/base';
 import { ConfigManagerCertPassphrase } from '../../services/config-manager-cert-passphrase';
@@ -1212,13 +1216,25 @@ export class Ethereum {
   public async handleTransactionExecution(tx: TransactionResponse): Promise<providers.TransactionReceipt | null> {
     // Race the standard confirmation wait against the configured timeout.
     const raced = await Promise.race([
-      tx.wait(1).then((receipt) => {
-        // Transaction confirmed (status: 1) or failed/reverted (status: 0)
-        logger.info(
-          `Transaction ${tx.hash} ${receipt.status === 1 ? 'confirmed' : 'failed'} in block ${receipt.blockNumber}`,
-        );
-        return receipt;
-      }),
+      tx
+        .wait(1)
+        .then((receipt) => {
+          // Transaction confirmed (status: 1) or failed/reverted (status: 0)
+          logger.info(
+            `Transaction ${tx.hash} ${receipt.status === 1 ? 'confirmed' : 'failed'} in block ${receipt.blockNumber}`,
+          );
+          return receipt;
+        })
+        .catch((error: unknown) => {
+          // A receipt read that hit the transport deadline says nothing about the
+          // transaction. Fall through to the extended poll instead of throwing: this
+          // is the difference between "slow node" and "unknown transaction".
+          if (!isReadTimeoutError(error)) {
+            throw error;
+          }
+          logger.warn(`Receipt read for ${tx.hash} timed out during confirmation — polling for it`);
+          return null;
+        }),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), this._transactionExecutionTimeoutMs)),
     ]);
     if (raced) {
@@ -1240,7 +1256,17 @@ export class Ethereum {
     const deadline = Date.now() + extraWindowMs;
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
-      const receipt = await this.getTransactionReceipt(tx.hash);
+      let receipt: providers.TransactionReceipt | null;
+      try {
+        receipt = await this.getTransactionReceipt(tx.hash);
+      } catch (error: unknown) {
+        // Same reasoning as above, now inside the poll: no answer is not an answer.
+        if (!isReadTimeoutError(error)) {
+          throw error;
+        }
+        logger.warn(`Receipt read for ${tx.hash} timed out during the extended poll — trying again`);
+        continue;
+      }
       if (receipt) {
         logger.info(
           `Transaction ${tx.hash} ${receipt.status === 1 ? 'confirmed' : 'failed'} ` +
@@ -1281,7 +1307,20 @@ export class Ethereum {
    *   gas units to the chain's native currency.
    */
   public async handleTransactionConfirmation(tx: TransactionResponse): Promise<EthereumTransactionOutcome> {
-    const receipt = await this.handleTransactionExecution(tx);
+    let receipt: providers.TransactionReceipt | null;
+    try {
+      receipt = await this.handleTransactionExecution(tx);
+    } catch (error: unknown) {
+      // Last line of defence: a receipt read that times out must not destroy the
+      // one thing the caller needs to reconcile a broadcast transaction — its hash.
+      if (!isReadTimeoutError(error)) {
+        throw error;
+      }
+      logger.warn(
+        `Transaction ${tx.hash} confirmation hit a read timeout — reporting PENDING so the caller keeps the hash`,
+      );
+      return { confirmed: false, signature: tx.hash };
+    }
 
     if (!receipt) {
       logger.warn(`Transaction ${tx.hash} still pending — reporting PENDING so the caller can reconcile it later`);

@@ -17,6 +17,26 @@ const READ_RETRY_MAX_DELAY_MS = 5000;
 const READ_RETRY_JITTER = 0.2;
 
 /**
+ * Deadline for a single read RPC request, applied by the Ethereum Proxy below.
+ *
+ * A read has no side effects, so a stalled node must surface as an error the caller
+ * can act on — skip this round, retry on the next tick — rather than as a request
+ * that hangs. Without this, a read has no deadline at all: `rateLimitAwareConnection`
+ * leaves `ConnectionInfo.timeout` unset, so ethers' `_fetchData` falls back to its own
+ * two-minute default. Two minutes outlives most clients' budget for a read, and the
+ * failure it produces is a client-side "missing response", not an RPC error the
+ * caller can classify.
+ *
+ * Writes are deliberately not raced (see the Proxy below): a timeout on a broadcast
+ * leaves the transaction's fate unknown, and what to do about that is the caller's
+ * decision, not a transport concern.
+ *
+ * 20s sits well above a healthy read (1-2s on a public BSC node, ~5s for a CLMM
+ * positions read) and well below the 60s budgets clients typically put around one.
+ */
+export const READ_TIMEOUT_MS = 20000;
+
+/**
  * Connection settings for an ethers HTTP provider that the retry Proxy below can
  * actually act on.
  *
@@ -80,6 +100,69 @@ function is429Error(error: any): boolean {
 
 function isRetryableReadMethod(prop: string | symbol): boolean {
   return typeof prop === 'string' && (prop.startsWith('get') || prop === 'call');
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return typeof (value as any)?.then === 'function';
+}
+
+export function readTimeoutError(method: string, timeoutMs: number): Error {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const error: any = new Error(`RPC read timeout: ${method} did not answer within ${timeoutMs}ms`);
+  error.name = 'RpcReadTimeoutError';
+  error.code = 'TIMEOUT';
+  error.rpcMethod = method;
+  return error;
+}
+
+/**
+ * True for the error above, including when something in between (ethers' `wait()`,
+ * a retry wrapper) re-wrapped it and kept only the message.
+ *
+ * Callers use this to tell "the node stopped answering" from "the transaction is
+ * gone". That distinction is what decides whether the hash of a broadcast
+ * transaction survives the timeout.
+ */
+export function isReadTimeoutError(error: unknown): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const err = error as any;
+  if (!err) return false;
+  if (err.name === 'RpcReadTimeoutError') return true;
+  if (err.error?.name === 'RpcReadTimeoutError') return true;
+  return typeof err.message === 'string' && err.message.includes('RPC read timeout');
+}
+
+/**
+ * Reject a read that has not settled within `timeoutMs`.
+ *
+ * The underlying request is left running (the provider will abort it on its own
+ * two-minute deadline); only the caller is released, which is the point: the caller
+ * can retry, whereas it cannot tell a stalled node from a busy one.
+ *
+ * `budgetMs` is what the error reports, for callers working against a larger budget
+ * that are only giving this attempt the time they have left.
+ */
+export function withReadTimeout<T>(
+  promise: PromiseLike<T>,
+  method: string,
+  timeoutMs: number = READ_TIMEOUT_MS,
+  budgetMs: number = timeoutMs,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      timer = null;
+      reject(readTimeoutError(method, budgetMs));
+    }, timeoutMs);
+    // Never hold the process open just for a read deadline.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handle = timer as any;
+    if (handle && typeof handle.unref === 'function') handle.unref();
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  }) as Promise<T>;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -196,12 +279,38 @@ export function createRateLimitAwareEthereumProvider<T extends providers.BasePro
       // avoiding a compounding retry. This also covers rate limits returned as a
       // JSON-RPC error body (HTTP 200), which ethers' own throttle would ignore.
       return async function (this: T, ...args: any[]) {
-        const maxAttempts = isRetryableReadMethod(prop) ? READ_RETRY_ATTEMPTS + 1 : 1;
+        const isRead = isRetryableReadMethod(prop);
+        const maxAttempts = isRead ? READ_RETRY_ATTEMPTS + 1 : 1;
+        // One deadline for the whole call, retries and their backoff included.
+        // A per-attempt deadline is not a deadline, it is a multiplier: three slow
+        // 429s would each get a fresh 20s and the caller would wait four times over.
+        const deadline = isRead ? Date.now() + READ_TIMEOUT_MS : 0;
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
           try {
+            // Reads get a deadline; writes do not. A read that stalls is retried on
+            // the caller's next tick, so failing it early loses nothing. A write that
+            // stalls may still have reached the chain, so this layer hands the caller
+            // the real error instead of inventing a "timeout" verdict.
+            //
+            // The budget is checked *before* the provider is called, never after a
+            // call has already been made: a read started on a spent budget has to be
+            // discarded, and its promise would then reject with nobody listening.
+            // Node 22 treats that unhandled rejection as fatal, so a retry refused a
+            // millisecond earlier must not leave one behind.
+            const remainingMs = isRead ? deadline - Date.now() : Number.POSITIVE_INFINITY;
+            if (isRead && remainingMs <= 0) {
+              throw readTimeoutError(String(prop), READ_TIMEOUT_MS);
+            }
+
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            const result = (value as (...args: any[]) => any).apply(target, args);
             // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-            return await (value as (...args: any[]) => any).apply(target, args);
+            if (isRead && isPromiseLike(result)) {
+              return await withReadTimeout(result as PromiseLike<unknown>, String(prop), remainingMs, READ_TIMEOUT_MS);
+            }
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+            return await result;
           } catch (error: any) {
             if (typeof error?.message === 'string') {
               error.message = redactUrl(error.message);
@@ -211,8 +320,10 @@ export function createRateLimitAwareEthereumProvider<T extends providers.BasePro
             }
 
             const redactedUrl = redactUrl(rpcUrl);
-            if (attempt < maxAttempts - 1) {
-              const delayMs = getReadRetryDelayMs(attempt);
+            const delayMs = getReadRetryDelayMs(attempt);
+            const remainingMs = deadline - Date.now();
+            // Only retry if the backoff plus the next attempt still fit the budget.
+            if (attempt < maxAttempts - 1 && remainingMs > delayMs) {
               logger.warn(
                 `Ethereum RPC rate limit exceeded: ${redactedUrl}, method: ${String(prop)}. ` +
                   `Retrying in ${delayMs}ms (${attempt + 1}/${READ_RETRY_ATTEMPTS})`,

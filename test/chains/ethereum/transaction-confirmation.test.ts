@@ -1,6 +1,7 @@
 import { BigNumber } from 'ethers';
 
 import { Ethereum } from '../../../src/chains/ethereum/ethereum';
+import { readTimeoutError } from '../../../src/rpc/rpc-connection-interceptor';
 
 // Unit tests for Ethereum.prototype.handleTransactionConfirmation — the single
 // confirmation gate every EVM route that sends a transaction goes through.
@@ -79,5 +80,24 @@ describe('Ethereum.handleTransactionConfirmation', () => {
     const outcome = await callHelper(stub, { hash: '0xnostatushash' });
 
     expect(outcome).toEqual({ confirmed: false, signature: '0xnostatushash' });
+  });
+
+  // A receipt read that hits the transport deadline says nothing about the transaction.
+  // Before this, the timeout escaped the helper and the route answered 500 — with the
+  // hash gone, the one handle a caller needs to reconcile a broadcast transaction.
+  it('reports PENDING and keeps the hash when a receipt read times out', async () => {
+    const stub: Stub = {
+      handleTransactionExecution: jest.fn().mockRejectedValue(readTimeoutError('getTransactionReceipt', 20_000)),
+    };
+
+    const outcome = await callHelper(stub, { hash: '0xstalledhash' });
+
+    expect(outcome).toEqual({ confirmed: false, signature: '0xstalledhash' });
+  });
+
+  it('still surfaces confirmation failures that are not a read timeout', async () => {
+    const stub: Stub = { handleTransactionExecution: jest.fn().mockRejectedValue(new Error('node said no')) };
+
+    await expect(callHelper(stub, { hash: '0xotherfailure' })).rejects.toThrow('node said no');
   });
 });
