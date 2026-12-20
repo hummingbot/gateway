@@ -1,4 +1,5 @@
 import { Ethereum } from '../../../src/chains/ethereum/ethereum';
+import { readTimeoutError } from '../../../src/rpc/rpc-connection-interceptor';
 
 // Unit tests for Ethereum.prototype.handleTransactionExecution covering:
 //   (a) fast confirmation path (tx.wait resolves before timeout)
@@ -93,5 +94,50 @@ describe('Ethereum.handleTransactionExecution', () => {
     expect(receipt).toBeNull();
     // Polled up to 18 times (90_000 / 5_000).
     expect(stub.getTransactionReceipt).toHaveBeenCalledTimes(18);
+  });
+
+  // The poll loop used to treat a stalled receipt read as the end of the story. A read
+  // deadline only says the node went quiet, so the loop has to keep asking until its
+  // own window closes; otherwise a slow node loses the transaction hash.
+  it('keeps polling when a receipt read times out instead of giving up on the transaction', async () => {
+    const stub: Stub = {
+      _transactionExecutionTimeoutMs: 30_000,
+      getTransactionReceipt: jest
+        .fn()
+        .mockRejectedValueOnce(readTimeoutError('getTransactionReceipt', 20_000))
+        .mockResolvedValueOnce({ status: 1, blockNumber: 102, transactionHash: '0xtimedout' }),
+    };
+    const tx = {
+      hash: '0xtimedout',
+      wait: jest.fn().mockReturnValue(new Promise(() => {})),
+    };
+
+    const promise = callHandle(stub, tx);
+    await jest.advanceTimersByTimeAsync(30_000);
+    await jest.advanceTimersByTimeAsync(5_000);
+    await jest.advanceTimersByTimeAsync(5_000);
+    const receipt = await promise;
+
+    expect(receipt).toMatchObject({ status: 1, blockNumber: 102 });
+    expect(stub.getTransactionReceipt).toHaveBeenCalledTimes(2);
+  });
+
+  it('treats a timed-out tx.wait as "not yet", not as a failed transaction', async () => {
+    const stub: Stub = {
+      _transactionExecutionTimeoutMs: 30_000,
+      getTransactionReceipt: jest
+        .fn()
+        .mockResolvedValue({ status: 1, blockNumber: 103, transactionHash: '0xwaittimeout' }),
+    };
+    const tx = {
+      hash: '0xwaittimeout',
+      wait: jest.fn().mockRejectedValue(readTimeoutError('getTransactionReceipt', 20_000)),
+    };
+
+    const promise = callHandle(stub, tx);
+    await jest.advanceTimersByTimeAsync(5_000);
+    const receipt = await promise;
+
+    expect(receipt).toMatchObject({ status: 1, blockNumber: 103 });
   });
 });

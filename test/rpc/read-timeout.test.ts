@@ -3,6 +3,8 @@ import { providers } from 'ethers';
 import {
   READ_TIMEOUT_MS,
   createRateLimitAwareEthereumProvider,
+  isReadTimeoutError,
+  readTimeoutError,
   withReadTimeout,
 } from '../../src/rpc/rpc-connection-interceptor';
 
@@ -116,6 +118,50 @@ describe('read RPC deadline', () => {
     await jest.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1000);
     await assertion;
     expect(stub.getBalance).toHaveBeenCalledTimes(2);
+  });
+
+  // A deadline that restarts on every attempt is not a deadline. Before this, four
+  // slow 429s each got a fresh 20s and the caller waited ~79s — past its own budget.
+  it('bounds the whole read, retries and backoff included', async () => {
+    const throttled = Object.assign(new Error('429 Too Many Requests'), { statusCode: 429 });
+    const stub = {
+      getBalance: jest.fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            setTimeout(() => reject(throttled), READ_TIMEOUT_MS - 1_000);
+          }),
+      ),
+    };
+    const wrapped = createRateLimitAwareEthereumProvider(stub as unknown as providers.BaseProvider, 'https://node');
+
+    const startedAt = Date.now();
+    let elapsedMs = 0;
+    const read = wrapped.getBalance(ADDRESS).catch((error: unknown) => {
+      elapsedMs = Date.now() - startedAt;
+      throw error;
+    });
+    const assertion = expect(read).rejects.toMatchObject({ name: 'RpcReadTimeoutError' });
+
+    await jest.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 30_000);
+    await assertion;
+
+    // Four attempts of ~19s each would be ~79s; one budget is one READ_TIMEOUT_MS.
+    expect(elapsedMs).toBeGreaterThan(0);
+    expect(elapsedMs).toBeLessThanOrEqual(READ_TIMEOUT_MS);
+    // The second attempt only had the leftover second, so it is not a full retry cycle.
+    expect(stub.getBalance).toHaveBeenCalledTimes(2);
+  });
+
+  it('recognises its own timeout after something in between re-wraps it', () => {
+    expect(isReadTimeoutError(readTimeoutError('eth_call', READ_TIMEOUT_MS))).toBe(true);
+    expect(isReadTimeoutError({ error: readTimeoutError('getTransactionReceipt', READ_TIMEOUT_MS) })).toBe(true);
+    expect(
+      isReadTimeoutError(
+        new Error('could not detect network: RPC read timeout: getTransactionReceipt did not answer within 20000ms'),
+      ),
+    ).toBe(true);
+    expect(isReadTimeoutError(Object.assign(new Error('429'), { statusCode: 429 }))).toBe(false);
+    expect(isReadTimeoutError(undefined)).toBe(false);
   });
 
   it('reports which method and how long, so the stall is diagnosable', async () => {
