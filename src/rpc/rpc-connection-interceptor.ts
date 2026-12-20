@@ -17,6 +17,26 @@ const READ_RETRY_MAX_DELAY_MS = 5000;
 const READ_RETRY_JITTER = 0.2;
 
 /**
+ * Deadline for a single read RPC request, applied by the Ethereum Proxy below.
+ *
+ * A read has no side effects, so a stalled node must surface as an error the caller
+ * can act on — skip this round, retry on the next tick — rather than as a request
+ * that hangs. Without this, a read has no deadline at all: `rateLimitAwareConnection`
+ * leaves `ConnectionInfo.timeout` unset, so ethers' `_fetchData` falls back to its own
+ * two-minute default. Two minutes outlives most clients' budget for a read, and the
+ * failure it produces is a client-side "missing response", not an RPC error the
+ * caller can classify.
+ *
+ * Writes are deliberately not raced (see the Proxy below): a timeout on a broadcast
+ * leaves the transaction's fate unknown, and what to do about that is the caller's
+ * decision, not a transport concern.
+ *
+ * 20s sits well above a healthy read (1-2s on a public BSC node, ~5s for a CLMM
+ * positions read) and well below the 60s budgets clients typically put around one.
+ */
+export const READ_TIMEOUT_MS = 20000;
+
+/**
  * Connection settings for an ethers HTTP provider that the retry Proxy below can
  * actually act on.
  *
@@ -80,6 +100,48 @@ function is429Error(error: any): boolean {
 
 function isRetryableReadMethod(prop: string | symbol): boolean {
   return typeof prop === 'string' && (prop.startsWith('get') || prop === 'call');
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return typeof (value as any)?.then === 'function';
+}
+
+export function readTimeoutError(method: string, timeoutMs: number): Error {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const error: any = new Error(`RPC read timeout: ${method} did not answer within ${timeoutMs}ms`);
+  error.name = 'RpcReadTimeoutError';
+  error.code = 'TIMEOUT';
+  error.rpcMethod = method;
+  return error;
+}
+
+/**
+ * Reject a read that has not settled within `timeoutMs`.
+ *
+ * The underlying request is left running (the provider will abort it on its own
+ * two-minute deadline); only the caller is released, which is the point: the caller
+ * can retry, whereas it cannot tell a stalled node from a busy one.
+ */
+export function withReadTimeout<T>(
+  promise: PromiseLike<T>,
+  method: string,
+  timeoutMs: number = READ_TIMEOUT_MS,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      timer = null;
+      reject(readTimeoutError(method, timeoutMs));
+    }, timeoutMs);
+    // Never hold the process open just for a read deadline.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handle = timer as any;
+    if (handle && typeof handle.unref === 'function') handle.unref();
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  }) as Promise<T>;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -200,8 +262,18 @@ export function createRateLimitAwareEthereumProvider<T extends providers.BasePro
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
           try {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            const result = (value as (...args: any[]) => any).apply(target, args);
+            // Reads get a deadline; writes do not. A read that stalls is retried on
+            // the caller's next tick, so failing it early loses nothing. A write that
+            // stalls may still have reached the chain, so this layer hands the caller
+            // the real error instead of inventing a "timeout" verdict.
             // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-            return await (value as (...args: any[]) => any).apply(target, args);
+            if (isRetryableReadMethod(prop) && isPromiseLike(result)) {
+              return await withReadTimeout(result as PromiseLike<unknown>, String(prop));
+            }
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+            return await result;
           } catch (error: any) {
             if (typeof error?.message === 'string') {
               error.message = redactUrl(error.message);
