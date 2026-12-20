@@ -152,6 +152,30 @@ describe('read RPC deadline', () => {
     expect(stub.getBalance).toHaveBeenCalledTimes(2);
   });
 
+  // The budget check has to come before the provider call, not after it. If the
+  // backoff timer wakes late — a blocked event loop is enough — the next attempt finds
+  // the budget already spent. Checking the clock after starting the call throws away a
+  // promise that still rejects later, with no handler: an unhandled rejection, which
+  // Node 22 turns into a fatal error. A refused retry must not be started at all.
+  it('refuses a retry it has no budget left to wait for, without calling the node', async () => {
+    const throttled = Object.assign(new Error('429 Too Many Requests'), { statusCode: 429 });
+    const stub = { getBalance: jest.fn().mockRejectedValue(throttled) };
+    const wrapped = createRateLimitAwareEthereumProvider(stub as unknown as providers.BaseProvider, 'https://node');
+
+    const read = wrapped.getBalance(ADDRESS);
+    const assertion = expect(read).rejects.toMatchObject({ name: 'RpcReadTimeoutError' });
+
+    // Let the 429 land and the backoff start, then jump the clock past the deadline the
+    // way a late timer would, and let the backoff fire.
+    await jest.advanceTimersByTimeAsync(300);
+    jest.setSystemTime(Date.now() + READ_TIMEOUT_MS);
+    await jest.advanceTimersByTimeAsync(1_000);
+    await assertion;
+
+    // One call: the second attempt was refused before it reached the provider.
+    expect(stub.getBalance).toHaveBeenCalledTimes(1);
+  });
+
   it('recognises its own timeout after something in between re-wraps it', () => {
     expect(isReadTimeoutError(readTimeoutError('eth_call', READ_TIMEOUT_MS))).toBe(true);
     expect(isReadTimeoutError({ error: readTimeoutError('getTransactionReceipt', READ_TIMEOUT_MS) })).toBe(true);

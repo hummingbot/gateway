@@ -288,18 +288,25 @@ export function createRateLimitAwareEthereumProvider<T extends providers.BasePro
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
           try {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const result = (value as (...args: any[]) => any).apply(target, args);
             // Reads get a deadline; writes do not. A read that stalls is retried on
             // the caller's next tick, so failing it early loses nothing. A write that
             // stalls may still have reached the chain, so this layer hands the caller
             // the real error instead of inventing a "timeout" verdict.
+            //
+            // The budget is checked *before* the provider is called, never after a
+            // call has already been made: a read started on a spent budget has to be
+            // discarded, and its promise would then reject with nobody listening.
+            // Node 22 treats that unhandled rejection as fatal, so a retry refused a
+            // millisecond earlier must not leave one behind.
+            const remainingMs = isRead ? deadline - Date.now() : Number.POSITIVE_INFINITY;
+            if (isRead && remainingMs <= 0) {
+              throw readTimeoutError(String(prop), READ_TIMEOUT_MS);
+            }
+
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            const result = (value as (...args: any[]) => any).apply(target, args);
             // eslint-disable-next-line @typescript-eslint/no-unsafe-return
             if (isRead && isPromiseLike(result)) {
-              const remainingMs = deadline - Date.now();
-              if (remainingMs <= 0) {
-                throw readTimeoutError(String(prop), READ_TIMEOUT_MS);
-              }
               return await withReadTimeout(result as PromiseLike<unknown>, String(prop), remainingMs, READ_TIMEOUT_MS);
             }
             // eslint-disable-next-line @typescript-eslint/no-unsafe-return
