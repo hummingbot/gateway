@@ -24,6 +24,9 @@ import { quoteSwap as dflowQuoteSwap } from '../connectors/dflow/router-routes/q
 import { executeQuote as jupiterExecuteQuote } from '../connectors/jupiter/router-routes/executeQuote';
 import { executeSwap as jupiterExecuteSwap } from '../connectors/jupiter/router-routes/executeSwap';
 import { quoteSwap as jupiterQuoteSwap } from '../connectors/jupiter/router-routes/quoteSwap';
+import { executeQuote as lcxLibertyExecuteQuote } from '../connectors/lcx-liberty/router-routes/executeQuote';
+import { executeSwap as lcxLibertyExecuteSwap } from '../connectors/lcx-liberty/router-routes/executeSwap';
+import { quoteSwap as lcxLibertyQuoteSwap } from '../connectors/lcx-liberty/router-routes/quoteSwap';
 // AMM / CLMM connectors
 import { executeSwap as meteoraAmmExecuteSwap } from '../connectors/meteora/amm-routes/executeSwap';
 import { quoteSwap as meteoraAmmQuoteSwap } from '../connectors/meteora/amm-routes/quoteSwap';
@@ -119,6 +122,8 @@ export interface FetchPoolsArgs {
 
 interface RouterOps {
   chain: 'solana' | 'ethereum';
+  /** Approximates a BUY via a sell-leg ExactIn quote, so honours `approximateIfNoExactOut`. */
+  approximatesBuy?: boolean;
   quoteSwap: (args: RouterQuoteArgs) => Promise<any>;
   executeSwap: (args: RouterExecuteArgs) => Promise<any>;
   executeQuote: (walletAddress: string, network: string, quoteId: string) => Promise<any>;
@@ -259,6 +264,33 @@ const ROUTER_REGISTRY: Record<string, RouterOps> = {
       zeroXExecuteSwap(a.walletAddress, a.network, a.baseToken, a.quoteToken, a.amount, a.side, a.slippagePct),
     executeQuote: zeroXExecuteQuote,
   },
+  'lcx-liberty': {
+    chain: 'ethereum',
+    // LCX Liberty DEX quotes exact input only, so a BUY is approximated like the Solana routers'.
+    approximatesBuy: true,
+    quoteSwap: (a) =>
+      lcxLibertyQuoteSwap(
+        a.network,
+        a.baseToken,
+        a.quoteToken,
+        a.amount,
+        a.side,
+        a.slippagePct,
+        a.approximateIfNoExactOut,
+      ),
+    executeSwap: (a) =>
+      lcxLibertyExecuteSwap(
+        a.walletAddress,
+        a.network,
+        a.baseToken,
+        a.quoteToken,
+        a.amount,
+        a.side,
+        a.slippagePct,
+        a.approximateIfNoExactOut,
+      ),
+    executeQuote: lcxLibertyExecuteQuote,
+  },
 };
 
 // ============================================
@@ -397,9 +429,9 @@ export const FETCH_POOLS_CONNECTORS = Object.entries(CLMM_REGISTRY)
 /** Routers that price an indicative (non-executable) quote on request. */
 export const INDICATIVE_PRICE_CONNECTORS = ['0x'];
 
-/** Solana routers accept `approximateIfNoExactOut`; every other connector ignores it. */
+/** Solana routers and ExactIn-only EVM routers accept `approximateIfNoExactOut`; every other connector ignores it. */
 export const APPROXIMATE_IF_NO_EXACT_OUT_CONNECTORS = Object.entries(ROUTER_REGISTRY)
-  .filter(([, ops]) => ops.chain === 'solana')
+  .filter(([, ops]) => ops.chain === 'solana' || ops.approximatesBuy)
   .map(([name]) => name);
 
 function lookup<T extends { chain: string }>(

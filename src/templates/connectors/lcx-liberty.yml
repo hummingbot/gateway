@@ -1,0 +1,12 @@
+# Configuration for LCX Liberty DEX aggregator (https://dex.lcx.com)
+
+# Allowed slippage for swap transactions (as a percentage, e.g. 0.5 = 0.5%)
+# Liberty DEX accepts at most 20%.
+slippagePct: 0.5
+
+# Seconds the swap transaction stays valid on-chain after it is built (1-3600)
+deadlineSecs: 300
+
+# API key for the LCX Liberty DEX API (required)
+# Get a free key (150,000 calls/month) at https://dex.lcx.com/dashboard
+apiKey: ''

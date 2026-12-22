@@ -3114,7 +3114,8 @@
               "titan",
               "uniswap",
               "pancakeswap",
-              "0x"
+              "0x",
+              "lcx-liberty"
             ],
             "type": "string",
             "example": "jupiter"
@@ -3168,7 +3169,8 @@
               "titan",
               "uniswap",
               "pancakeswap",
-              "0x"
+              "0x",
+              "lcx-liberty"
             ],
             "type": "string",
             "example": "jupiter"
@@ -3217,7 +3219,8 @@
               "jupiter",
               "dflow",
               "okx",
-              "titan"
+              "titan",
+              "lcx-liberty"
             ],
             "type": "boolean"
           }
@@ -3265,7 +3268,8 @@
               "titan",
               "uniswap",
               "pancakeswap",
-              "0x"
+              "0x",
+              "lcx-liberty"
             ],
             "type": "string",
             "example": "jupiter"
@@ -3314,7 +3318,8 @@
               "jupiter",
               "dflow",
               "okx",
-              "titan"
+              "titan",
+              "lcx-liberty"
             ],
             "type": "boolean"
           },
@@ -6526,7 +6531,8 @@
                 "titan",
                 "uniswap",
                 "pancakeswap",
-                "0x"
+                "0x",
+                "lcx-liberty"
               ],
               "type": "string"
             },
@@ -6610,7 +6616,8 @@
                 "jupiter",
                 "dflow",
                 "okx",
-                "titan"
+                "titan",
+                "lcx-liberty"
               ],
               "type": "boolean"
             },
