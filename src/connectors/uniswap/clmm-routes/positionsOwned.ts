@@ -5,6 +5,7 @@ import { FastifyInstance } from 'fastify';
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { PositionInfo } from '../../../schemas/clmm-schema';
 import { logger } from '../../../services/logger';
+import { simulateV3CollectableFees } from '../../clmm-v3-utils';
 import { Uniswap } from '../uniswap';
 import { POSITION_MANAGER_ABI, getUniswapV3NftManagerAddress, getUniswapV3FactoryAddress } from '../uniswap.contracts';
 import { formatTokenAmount } from '../uniswap.utils';
@@ -93,9 +94,10 @@ export async function getPositionsOwned(
       const liquidity = positionDetails.liquidity;
       const fee = positionDetails.fee;
 
-      // Get collected fees
-      const feeAmount0 = formatTokenAmount(positionDetails.tokensOwed0.toString(), token0.decimals);
-      const feeAmount1 = formatTokenAmount(positionDetails.tokensOwed1.toString(), token1.decimals);
+      // Fees earned so far — tokensOwed is stale until the position is touched; see position-info.
+      const owed = await simulateV3CollectableFees(ethereum.provider, positionManagerAddress, tokenId, walletAddress);
+      const feeAmount0 = formatTokenAmount(owed.fees0.toString(), token0.decimals);
+      const feeAmount1 = formatTokenAmount(owed.fees1.toString(), token1.decimals);
 
       // Get the pool associated with the position
       const pool = await uniswap.getV3Pool(token0, token1, fee);

@@ -1,8 +1,15 @@
 import { Contract } from '@ethersproject/contracts';
 import { SqrtPriceMath, TickMath } from '@uniswap/v3-sdk';
+import { BigNumber } from 'ethers';
 import JSBI from 'jsbi';
 
-import { computeV3BinDistribution, V3SqrtPriceMath, V3TickMath } from '../../src/connectors/clmm-v3-utils';
+import {
+  computeV3BinDistribution,
+  simulateV3CollectableFees,
+  V3SqrtPriceMath,
+  V3TickMath,
+} from '../../src/connectors/clmm-v3-utils';
+import { positionManagerProvider } from '../utils/v3PositionLogs';
 
 const tickMath: V3TickMath = {
   getSqrtRatioAtTick: (tick) => BigInt(TickMath.getSqrtRatioAtTick(tick).toString()),
@@ -129,5 +136,66 @@ describe('computeV3BinDistribution', () => {
     const { contract, calls } = makePool();
     await expect(run(contract, 0)).resolves.toEqual([]);
     expect(calls.tickBitmap).not.toHaveBeenCalled();
+  });
+});
+
+// The fees a position has earned are read by simulating `collect` as its owner. The request is
+// the whole point: sent from anyone else the position manager reverts, and with zero limits it
+// pays nothing, so these pin the envelope and calldata rather than only the decoded return.
+describe('simulateV3CollectableFees', () => {
+  const POSITION_MANAGER_ADDRESS = '0xC36442b4a4522E871399CD717aBDD847Ab11FE88';
+  const OWNER = '0xfC17747C89E93E2deeAdA88419e857a907A20313';
+  const TOKEN_ID = '1407889';
+  const MAX_UINT128 = BigNumber.from(2).pow(128).sub(1);
+  const FEES0 = BigNumber.from('1000000000000000');
+  const FEES1 = BigNumber.from('2000000');
+
+  const expectCollectAsOwner = (provider: ReturnType<typeof positionManagerProvider>) => {
+    expect(provider.collectRequests).toHaveLength(1);
+    const [request] = provider.collectRequests;
+    expect(request.to).toBe(POSITION_MANAGER_ADDRESS);
+    expect(request.from).toBe(OWNER);
+    expect(request.recipient).toBe(OWNER);
+    expect(request.tokenId.toString()).toBe(TOKEN_ID);
+    expect(request.amount0Max.eq(MAX_UINT128)).toBe(true);
+    expect(request.amount1Max.eq(MAX_UINT128)).toBe(true);
+  };
+
+  it('simulates the collect as the supplied owner, for everything owed, without looking the owner up', async () => {
+    const provider = positionManagerProvider(FEES0, FEES1, OWNER);
+
+    const fees = await simulateV3CollectableFees(provider as any, POSITION_MANAGER_ADDRESS, TOKEN_ID, OWNER);
+
+    expect(fees.fees0.eq(FEES0)).toBe(true);
+    expect(fees.fees1.eq(FEES1)).toBe(true);
+    expect(provider.ownerOfRequests).toHaveLength(0);
+    expect(provider.call).toHaveBeenCalledTimes(1);
+    expectCollectAsOwner(provider);
+  });
+
+  it('looks the owner up with ownerOf when none is supplied, then simulates the collect as that owner', async () => {
+    const provider = positionManagerProvider(FEES0, FEES1, OWNER);
+
+    const fees = await simulateV3CollectableFees(provider as any, POSITION_MANAGER_ADDRESS, TOKEN_ID);
+
+    expect(fees.fees0.eq(FEES0)).toBe(true);
+    expect(fees.fees1.eq(FEES1)).toBe(true);
+    expect(provider.ownerOfRequests.map(String)).toEqual([TOKEN_ID]);
+    expect(provider.call).toHaveBeenNthCalledWith(1, expect.objectContaining({ to: POSITION_MANAGER_ADDRESS }));
+    expect(provider.call).toHaveBeenCalledTimes(2);
+    expectCollectAsOwner(provider);
+  });
+
+  it('surfaces the revert when the supplied owner does not hold the position', async () => {
+    const provider = positionManagerProvider(FEES0, FEES1, OWNER);
+
+    await expect(
+      simulateV3CollectableFees(
+        provider as any,
+        POSITION_MANAGER_ADDRESS,
+        TOKEN_ID,
+        '0x0000000000000000000000000000000000000002',
+      ),
+    ).rejects.toThrow(/Not approved/);
   });
 });

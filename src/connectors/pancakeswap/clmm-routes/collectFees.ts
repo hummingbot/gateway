@@ -7,7 +7,7 @@ import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { TransactionStatus } from '../../../schemas/chain-schema';
 import { CollectFeesResponseType } from '../../../schemas/clmm-schema';
 import { httpErrors } from '../../../services/error-handler';
-import { positionManagerCall } from '../../clmm-v3-utils';
+import { positionManagerCall, readV3PositionSettlement, simulateV3CollectableFees } from '../../clmm-v3-utils';
 import { Pancakeswap } from '../pancakeswap';
 import {
   POSITION_MANAGER_ABI,
@@ -58,8 +58,14 @@ export async function collectFees(
     fee: position.fee,
   });
 
-  const feeAmount0 = position.tokensOwed0;
-  const feeAmount1 = position.tokensOwed1;
+  // What a collect would pay now. tokensOwed is stale until the position is touched, so an
+  // untouched position read as having nothing to collect however much it had earned.
+  const { fees0: feeAmount0, fees1: feeAmount1 } = await simulateV3CollectableFees(
+    ethereum.provider,
+    positionManagerAddress,
+    positionAddress,
+    walletAddress,
+  );
 
   if (feeAmount0.eq(0) && feeAmount1.eq(0)) {
     throw httpErrors.badRequest('No fees to collect');
@@ -89,12 +95,14 @@ export async function collectFees(
   );
   const outcome = await ethereum.handleTransactionConfirmation(tx);
   if (!outcome.confirmed) {
-    // Still pending — the fee amounts below were read before sending and have not moved.
+    // Still pending — nothing has been paid yet.
     return { signature: outcome.signature, status: TransactionStatus.PENDING };
   }
 
-  const token0FeeAmount = formatTokenAmount(feeAmount0.toString(), token0.decimals);
-  const token1FeeAmount = formatTokenAmount(feeAmount1.toString(), token1.decimals);
+  // What the collect paid, read from its receipt.
+  const settlement = readV3PositionSettlement(outcome.receipt, positionManagerAddress, positionAddress);
+  const token0FeeAmount = formatTokenAmount(settlement.fees0.toString(), token0.decimals);
+  const token1FeeAmount = formatTokenAmount(settlement.fees1.toString(), token1.decimals);
 
   // token0 is base and token1 quote, as pool-info and position-info name them for this pool.
   const baseFeeAmountCollected = token0FeeAmount;

@@ -5,6 +5,7 @@ import { BigNumber } from 'ethers';
 import { Ethereum } from '../../../../src/chains/ethereum/ethereum';
 import { getPositionInfo } from '../../../../src/connectors/uniswap/clmm-routes/positionInfo';
 import { Uniswap } from '../../../../src/connectors/uniswap/uniswap';
+import { positionManagerProvider } from '../../../utils/v3PositionLogs';
 
 jest.mock('../../../../src/chains/ethereum/ethereum');
 jest.mock('../../../../src/connectors/uniswap/uniswap');
@@ -34,7 +35,10 @@ describe('uniswap clmm position-info orientation', () => {
       '1000000000000',
       TICK_CURRENT,
     );
-    (Ethereum.getInstance as jest.Mock).mockResolvedValue({ provider: {} });
+    // Fees earned so far come from a simulated collect, not the stale tokensOwed.
+    const OWNER = '0xfC17747C89E93E2deeAdA88419e857a907A20313';
+    const provider = positionManagerProvider('100', '2000000000000000', OWNER);
+    (Ethereum.getInstance as jest.Mock).mockResolvedValue({ provider });
     (Uniswap.getInstance as jest.Mock).mockResolvedValue({
       getToken: jest.fn(async (address: string) => (address === WBTC.address ? WBTC : WETH)),
       getV3Pool: jest.fn(async () => pool),
@@ -48,8 +52,8 @@ describe('uniswap clmm position-info orientation', () => {
         tickLower: TICK_CURRENT - 600,
         tickUpper: TICK_CURRENT + 600,
         liquidity: BigNumber.from('1000000000000'),
-        tokensOwed0: BigNumber.from('100'), // 0.000001 WBTC
-        tokensOwed1: BigNumber.from('2000000000000000'), // 0.002 WETH
+        tokensOwed0: BigNumber.from(0), // stale: the simulated collect pays 0.000001 WBTC
+        tokensOwed1: BigNumber.from(0), // and 0.002 WETH
       }),
     }));
 
@@ -63,5 +67,10 @@ describe('uniswap clmm position-info orientation', () => {
     expect(info.upperPrice).toBeGreaterThan(info.price);
     expect(info.baseFeeAmount).toBeCloseTo(0.000001, 9);
     expect(info.quoteFeeAmount).toBeCloseTo(0.002, 9);
+    // position-info is given no wallet: the owner is looked up, and the collect simulated as them.
+    expect(provider.ownerOfRequests.map(String)).toEqual(['1407889']);
+    expect(provider.collectRequests).toHaveLength(1);
+    expect(provider.collectRequests[0]).toMatchObject({ from: OWNER, recipient: OWNER });
+    expect(provider.collectRequests[0].tokenId.toString()).toBe('1407889');
   });
 });
