@@ -5,7 +5,7 @@ import { Ethereum } from '../../../../src/chains/ethereum/ethereum';
 import { Uniswap } from '../../../../src/connectors/uniswap/uniswap';
 import { getUniswapV3NftManagerAddress } from '../../../../src/connectors/uniswap/uniswap.contracts';
 import { fastifyWithTypeProvider } from '../../../utils/testUtils';
-import { collectCallResult, collectLog } from '../../../utils/v3PositionLogs';
+import { collectLog, positionManagerProvider } from '../../../utils/v3PositionLogs';
 import { parseWire } from '../../../utils/wire';
 
 jest.mock('../../../../src/chains/ethereum/ethereum');
@@ -56,7 +56,8 @@ const primeMocks = (receipt: any) => {
   });
 
   const ethereum: any = {
-    provider: { call: jest.fn().mockResolvedValue(collectCallResult(EARNED0, EARNED1)) },
+    // Reverts unless the route simulates the collect as the wallet, for a non-zero amount.
+    provider: positionManagerProvider(EARNED0, EARNED1, mockWallet),
     getWallet: jest.fn().mockResolvedValue({ address: mockWallet }),
     prepareGasOptions: jest.fn().mockResolvedValue({}),
     sendTransactionForWallet: jest.fn().mockResolvedValue({ hash: txHash, nonce: 1 }),

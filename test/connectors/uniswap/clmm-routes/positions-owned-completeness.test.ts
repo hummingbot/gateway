@@ -61,7 +61,8 @@ const primeMocks = ({
   /** Index from which enumeration reverts, standing in for a position removed mid-scan. */
   outOfBoundsFrom?: number;
 }) => {
-  (Ethereum.getInstance as jest.Mock).mockResolvedValue({ provider: positionManagerProvider(0, 0) });
+  const provider = positionManagerProvider(0, 0, WALLET);
+  (Ethereum.getInstance as jest.Mock).mockResolvedValue({ provider });
   (Uniswap.getInstance as jest.Mock).mockResolvedValue({
     getToken: jest.fn(async (address: string) => (address === WETH.address ? WETH : HBOT)),
     getV3Pool: jest.fn(
@@ -85,16 +86,22 @@ const primeMocks = ({
       return entry;
     },
   }));
-  return { balanceOf };
+  return { balanceOf, provider };
 };
 
 describe('uniswap clmm positions-owned completeness', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('reports zero-liquidity positions instead of dropping them', async () => {
-    primeMocks({ balance: 4, positions: Array(4).fill(drainedPosition) });
+    const { provider } = primeMocks({ balance: 4, positions: Array(4).fill(drainedPosition) });
 
     const result = await getPositionsOwned(fastify, 'mainnet', WALLET);
+
+    // Each position's fees are simulated as the wallet being listed, with no ownerOf round trip.
+    expect(provider.ownerOfRequests).toHaveLength(0);
+    expect(provider.collectRequests.map((r) => [r.from, r.recipient, r.tokenId.toString()])).toEqual(
+      ['390655', '390656', '390657', '390658'].map((id) => [WALLET, WALLET, id]),
+    );
 
     // balanceOf said 4, so the route must return 4 — not an empty array.
     expect(result).toHaveLength(4);
