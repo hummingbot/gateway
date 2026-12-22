@@ -20,6 +20,24 @@ export namespace LcxLibertyConfig {
     unichain: 130,
   };
 
+  // Liberty's router contract on each network, pinned from https://dex.lcx.com/docs/introduction
+  // and checked on-chain. The API names a spender and a transaction destination; Gateway only
+  // approves to, and sends to, the address pinned here, so a compromised or faulty API cannot
+  // point a wallet's funds anywhere else.
+  const ROUTER_A = '0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0';
+  const ROUTER_B = '0x0000000000654902B6Ed6cC240cc81CB4c4a3dff';
+  export const routers: Record<string, string> = {
+    mainnet: ROUTER_A,
+    arbitrum: ROUTER_A,
+    base: ROUTER_A,
+    optimism: ROUTER_A,
+    avalanche: ROUTER_B,
+    bsc: ROUTER_B,
+    polygon: ROUTER_B,
+    robinhoodchain: ROUTER_B,
+    unichain: ROUTER_B,
+  };
+
   export const networks = getAvailableEthereumNetworks().filter((network) => network in chainIds);
   export type Network = string;
 

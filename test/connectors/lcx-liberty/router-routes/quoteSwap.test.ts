@@ -39,7 +39,7 @@ const libertyQuote = (tokenIn: string, amountIn: string, tokenOut: string, amoun
 
 // Only Liberty's HTTP calls are faked; slippage conversion runs for real.
 const mockLiberty = (getQuote: jest.Mock) => {
-  (LcxLiberty.getInstance as jest.Mock).mockResolvedValue({ getQuote });
+  (LcxLiberty.getInstance as jest.Mock).mockResolvedValue({ router: ROUTER, getQuote });
   (LcxLiberty.slippageBps as jest.Mock).mockImplementation(RealLcxLiberty.slippageBps);
 };
 
@@ -102,6 +102,9 @@ describe('GET /quote-swap (lcx-liberty)', () => {
       priceImpactPct: 0.12,
       minAmountOut: 2985,
       maxAmountIn: 1,
+      // The shared router response must carry these, or the approval flow has no address.
+      allowanceTarget: ROUTER,
+      expirationTime: expect.any(Number),
     });
     expect(body).not.toHaveProperty('approximation');
 
@@ -144,6 +147,36 @@ describe('GET /quote-swap (lcx-liberty)', () => {
     });
     expect(body.price).toBeCloseTo(3000 / 0.998, 8);
     expect(quoteCache.get(body.quoteId, 'lcx-liberty').libertyQuote.input.token).toBe(mockUSDC.address);
+  });
+
+  it('evicts an unexecuted quote from the cache once it expires', async () => {
+    const getQuote = jest
+      .fn()
+      .mockResolvedValue(
+        libertyQuote(mockWETH.address, '1000000000000000000', mockUSDC.address, '3000000000', '2985000000'),
+      );
+    mockLiberty(getQuote);
+    const timers: Array<{ fn: () => void; ms: number }> = [];
+    const realSetTimeout = global.setTimeout;
+    const spy = jest.spyOn(global, 'setTimeout').mockImplementation(((fn: () => void, ms: number) => {
+      const handle = realSetTimeout(() => undefined, 0);
+      timers.push({ fn, ms });
+      return handle;
+    }) as any);
+
+    let quoteId: string;
+    try {
+      const response = await quote(server, { side: 'SELL' });
+      quoteId = parseWire(response.body).quoteId;
+    } finally {
+      spy.mockRestore();
+    }
+
+    const eviction = timers.find((t) => t.ms > 100_000 && t.ms <= 125_000 + 1000);
+    expect(eviction).toBeDefined();
+    expect(quoteCache.get(quoteId, 'lcx-liberty')).not.toBeNull();
+    eviction!.fn();
+    expect(quoteCache.get(quoteId, 'lcx-liberty')).toBeNull();
   });
 
   it('BUY fails with NO_ROUTE_FOUND when approximation is declined', async () => {

@@ -51,18 +51,39 @@ the connector refuses to build a swap where it is not.
 
 ## How a swap runs
 
-1. **Quote** — `POST /v1/quote` with `amountIn` in base units and `slippageBps`. Gateway caches
-   Liberty's quote under its own `quoteId`.
-2. **Approve** — the input token must be approved to the quote's `spender` (returned as
-   `allowanceTarget` in the quote response), e.g.
-   `POST /chains/ethereum/approve` with `spender` set to that address.
+1. **Quote** — `POST /v1/quote` with `amountIn` in base units and `slippageBps`. Gateway checks
+   the quote is for the chain, tokens and router it asked for, then caches it under its own
+   `quoteId`. Unexecuted quotes are dropped from the cache shortly after they expire.
+2. **Approve** — the input token must be approved to Liberty's router, returned as
+   `allowanceTarget` in the quote response, e.g. `POST /chains/ethereum/approve` with
+   `spender` set to that address.
 3. **Execute** — `POST /v1/build` turns Liberty's `quoteId` into calldata paying the executing
    wallet. The minimum output is the one from the quote that was shown, not a fresh price.
-   Gateway refuses to send a transaction whose `to` is not the quoted router, then signs and
-   broadcasts it itself; keys never leave Gateway.
+   Gateway signs and broadcasts the transaction itself; keys never leave Gateway.
 
 Liberty quotes can be built for 120 seconds; an older quote is refused with a request to
 re-quote.
+
+### Router pinning
+
+Gateway does not take the router address from the API. `LcxLibertyConfig.routers` pins
+Liberty's router for each network (from https://dex.lcx.com/docs/introduction, checked
+on-chain), and Gateway:
+
+- refuses a quote whose `spender` is any other address, or that is for another chain or other
+  tokens than requested;
+- checks the allowance against the pinned router only;
+- refuses a built transaction that is not addressed to the pinned router, is for another
+  chain, or carries any native-coin value.
+
+A compromised or faulty API therefore cannot direct a wallet's approval or funds anywhere but
+Liberty's router. If LCX moves its router, update `routers` to match.
+
+### Native coin
+
+Gateway quotes tokens from its token list, which holds ERC-20s only, so swap wrapped tokens
+(WETH, WBNB, WPOL, ...) rather than the native coin. Quotes or builds involving native coin are
+refused.
 
 ### BUY orders
 

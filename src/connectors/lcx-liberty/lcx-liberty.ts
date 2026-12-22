@@ -1,3 +1,5 @@
+import { BigNumber, utils } from 'ethers';
+
 import { Ethereum } from '../../chains/ethereum/ethereum';
 import { HttpError, httpErrors } from '../../services/error-handler';
 import { createHttpClient, HttpClient, HttpClientError } from '../../services/http-client';
@@ -35,7 +37,7 @@ export interface LcxLibertyQuote {
   expiresAt: number;
   slippageBps: number;
   venues: string[];
-  /** The router to approve; null only on a chain without a deployed router */
+  /** The router to approve; checked against the pinned router before it is used */
   spender: string | null;
   stale: boolean;
   nativeIn: boolean;
@@ -79,6 +81,15 @@ const UNAVAILABLE_CODES = new Set([
   'router_not_deployed',
   'pricing_unreliable',
 ]);
+const sameAddress = (a: string | null | undefined, b: string): boolean => {
+  if (!a) return false;
+  try {
+    return utils.getAddress(a) === utils.getAddress(b);
+  } catch {
+    return false;
+  }
+};
+
 const AUTH_CODES = new Set(['INVALID_API_KEY', 'API_KEY_REQUIRED', 'ORIGIN_NOT_ALLOWED', 'IP_NOT_ALLOWED']);
 
 export function libertyError(status: number | undefined, body: any): HttpError {
@@ -105,6 +116,8 @@ export class LcxLiberty {
   private constructor(
     public readonly network: string,
     public readonly chainId: number,
+    /** Liberty's router on this network, pinned in config rather than taken from the API */
+    public readonly router: string,
   ) {
     const apiKey = LcxLibertyConfig.config.apiKey;
     if (!apiKey) {
@@ -140,7 +153,11 @@ export class LcxLiberty {
           `Network ${network} is configured with chain ID ${ethereum.chainId}, but LCX Liberty DEX serves it as ${chainId}`,
         );
       }
-      LcxLiberty.instances.set(network, new LcxLiberty(network, chainId));
+      const router = LcxLibertyConfig.routers[network];
+      if (!router) {
+        throw httpErrors.badRequest(`LCX Liberty DEX has no pinned router address for network ${network}`);
+      }
+      LcxLiberty.instances.set(network, new LcxLiberty(network, chainId, router));
     }
     return LcxLiberty.instances.get(network)!;
   }
@@ -188,10 +205,29 @@ export class LcxLiberty {
       amountIn: params.amountIn,
       slippageBps: params.slippageBps,
     });
-    if (!data?.quote?.quoteId) {
+    const quote = data?.quote;
+    if (!quote?.quoteId) {
       throw httpErrors.serviceUnavailable('LCX Liberty DEX returned a quote without a quoteId');
     }
-    return data.quote;
+    // Nothing in the quote is taken on trust: it must be for the chain, tokens and router asked for.
+    if (quote.chainId !== this.chainId) {
+      throw httpErrors.serviceUnavailable(
+        `LCX Liberty DEX returned a quote for chain ${quote.chainId}, not ${this.chainId}`,
+      );
+    }
+    if (!sameAddress(quote.input?.token, params.tokenIn) || !sameAddress(quote.output?.token, params.tokenOut)) {
+      throw httpErrors.serviceUnavailable('LCX Liberty DEX returned a quote for different tokens than requested');
+    }
+    // Gateway quotes ERC-20 tokens from its token list only, so native-coin legs are never asked for.
+    if (quote.nativeIn || quote.nativeOut) {
+      throw httpErrors.serviceUnavailable('LCX Liberty DEX returned a native-coin quote for an ERC-20 swap');
+    }
+    if (!sameAddress(quote.spender, this.router)) {
+      throw httpErrors.serviceUnavailable(
+        `LCX Liberty DEX named spender ${quote.spender}, not its router ${this.router} on ${this.network}`,
+      );
+    }
+    return quote;
   }
 
   /**
@@ -206,6 +242,31 @@ export class LcxLiberty {
     }
     if (!build.swap?.to || !build.swap?.data) {
       throw httpErrors.serviceUnavailable('LCX Liberty DEX build response did not include a transaction');
+    }
+    // The wallet signs this transaction, so it may only go to the pinned router, on this chain,
+    // and carry no native coin (every input Gateway quotes is an ERC-20 pulled by allowance).
+    if (!sameAddress(build.swap.to, this.router)) {
+      throw httpErrors.internalServerError(
+        `LCX Liberty DEX built a transaction to ${build.swap.to}, not its router ${this.router}; refusing to send it`,
+      );
+    }
+    if (build.swap.chainId !== undefined && Number(build.swap.chainId) !== this.chainId) {
+      throw httpErrors.internalServerError(
+        `LCX Liberty DEX built a transaction for chain ${build.swap.chainId}, not ${this.chainId}; refusing to send it`,
+      );
+    }
+    let value;
+    try {
+      value = BigNumber.from(build.swap.value || '0');
+    } catch {
+      throw httpErrors.internalServerError(
+        `LCX Liberty DEX built a transaction with an invalid value ${build.swap.value}`,
+      );
+    }
+    if (!value.isZero()) {
+      throw httpErrors.internalServerError(
+        `LCX Liberty DEX built a transaction sending ${value.toString()} wei of native coin for an ERC-20 swap; refusing to send it`,
+      );
     }
     return build;
   }

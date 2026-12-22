@@ -10,6 +10,11 @@ jest.mock('../../../src/connectors/lcx-liberty/lcx-liberty.config', () => ({
   LcxLibertyConfig: {
     chain: 'ethereum',
     chainIds: { mainnet: 1, base: 8453, arbitrum: 42161 },
+    routers: {
+      mainnet: '0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0',
+      base: '0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0',
+      arbitrum: '0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0',
+    },
     networks: ['mainnet', 'base', 'arbitrum'],
     tradingTypes: ['router'],
     config: { apiKey: 'lbk_test', slippagePct: 0.5, deadlineSecs: 300 },
@@ -100,6 +105,75 @@ describe('LcxLiberty API client', () => {
     });
   });
 
+  describe('does not trust the API with where funds go', () => {
+    const ATTACKER = '0x9999999999999999999999999999999999999999';
+    const WALLET = '0x1234567890123456789012345678901234567890';
+    const BUILD = {
+      routerDeployed: true,
+      swap: { to: QUOTE.spender, data: '0xabcdef', value: '0', chainId: 1, gas: '210000' },
+      minAmountOut: '2985000000',
+      amountOut: '3000000000',
+      deadline: '2000000300',
+    };
+    const askQuote = async (quote: Record<string, unknown>) => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { success: true, data: { quote: { ...QUOTE, ...quote } } }));
+      const liberty = await LcxLiberty.getInstance('mainnet');
+      return liberty.getQuote({
+        tokenIn: QUOTE.input.token,
+        tokenOut: QUOTE.output.token,
+        amountIn: QUOTE.input.amount,
+        slippageBps: 50,
+      });
+    };
+    const askBuild = async (swap: Record<string, unknown>) => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(200, { success: true, data: { ...BUILD, swap: { ...BUILD.swap, ...swap } } }),
+      );
+      const liberty = await LcxLiberty.getInstance('mainnet');
+      return liberty.buildSwap('q_1_2_3', WALLET, 300);
+    };
+
+    it('exposes the pinned router for the network', async () => {
+      expect((await LcxLiberty.getInstance('mainnet')).router).toBe(QUOTE.spender);
+    });
+
+    it('accepts a spender that differs from the pinned router only in case', async () => {
+      await expect(askQuote({ spender: QUOTE.spender.toLowerCase() })).resolves.toBeDefined();
+    });
+
+    it('rejects a quote naming a spender other than the pinned router', async () => {
+      await expect(askQuote({ spender: ATTACKER })).rejects.toThrow(/spender/);
+    });
+
+    it('rejects a quote with no spender', async () => {
+      await expect(askQuote({ spender: null })).rejects.toThrow(/spender/);
+    });
+
+    it('rejects a quote for another chain', async () => {
+      await expect(askQuote({ chainId: 8453 })).rejects.toThrow(/chain 8453/);
+    });
+
+    it('rejects a quote for tokens other than those requested', async () => {
+      await expect(askQuote({ output: { ...QUOTE.output, token: ATTACKER } })).rejects.toThrow(/different tokens/);
+    });
+
+    it('rejects a quote flagged as native-coin input', async () => {
+      await expect(askQuote({ nativeIn: true })).rejects.toThrow(/native-coin/);
+    });
+
+    it('refuses a built transaction to anything but the pinned router', async () => {
+      await expect(askBuild({ to: ATTACKER })).rejects.toMatchObject({ statusCode: 500 });
+    });
+
+    it('refuses a built transaction that carries native value', async () => {
+      await expect(askBuild({ value: '1000000000000000000' })).rejects.toThrow(/native coin/);
+    });
+
+    it('refuses a built transaction for another chain', async () => {
+      await expect(askBuild({ chainId: 8453 })).rejects.toThrow(/chain 8453/);
+    });
+  });
+
   it('refuses a build on a chain without a router', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(200, { success: true, data: { routerDeployed: false, swap: { to: '', data: '' } } }),
@@ -169,6 +243,7 @@ describe('LcxLiberty API key', () => {
     jest.doMock('../../../src/connectors/lcx-liberty/lcx-liberty.config', () => ({
       LcxLibertyConfig: {
         chainIds: { mainnet: 1 },
+        routers: { mainnet: '0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0' },
         config: { apiKey: '', slippagePct: 0.5, deadlineSecs: 300 },
       },
     }));

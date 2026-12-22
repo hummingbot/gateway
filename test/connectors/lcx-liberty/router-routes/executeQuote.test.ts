@@ -12,6 +12,7 @@ jest.mock('../../../../src/connectors/lcx-liberty/lcx-liberty.config', () => ({
   LcxLibertyConfig: {
     chain: 'ethereum',
     chainIds: { mainnet: 1 },
+    routers: { mainnet: '0x0000000000b1ae06c96aB73FF4360d7AeAaB56F0' },
     networks: ['mainnet'],
     tradingTypes: ['router'],
     config: { apiKey: 'lbk_test', slippagePct: 0.5, deadlineSecs: 300 },
@@ -73,7 +74,7 @@ const mockEthereum = (allowance: string) => {
 };
 
 const mockLiberty = (build: any = BUILD) => {
-  const liberty = { buildSwap: jest.fn().mockResolvedValue(build) };
+  const liberty = { router: ROUTER, buildSwap: jest.fn().mockResolvedValue(build) };
   (LcxLiberty.getInstance as jest.Mock).mockResolvedValue(liberty);
   return liberty;
 };
@@ -113,7 +114,7 @@ describe('POST /execute-quote (lcx-liberty)', () => {
     expect(liberty.buildSwap).toHaveBeenCalledWith('q_liberty', WALLET, 300);
     expect(ethereum.sendTransactionForWallet).toHaveBeenCalledWith(
       WALLET,
-      expect.objectContaining({ to: ROUTER, data: '0xdeadbeef', value: '0', gasLimit: 240000 }),
+      expect.objectContaining({ to: ROUTER, data: '0xdeadbeef', value: 0, gasLimit: 240000 }),
     );
     expect(ethereum.handleExecuteQuoteTransactionConfirmation).toHaveBeenCalledWith(
       { transactionHash: '0xabc', status: 1 },
@@ -142,25 +143,27 @@ describe('POST /execute-quote (lcx-liberty)', () => {
     expect(ethereum.sendTransactionForWallet).not.toHaveBeenCalled();
   });
 
-  it('skips the allowance check when the native coin goes in', async () => {
-    cacheQuote({ nativeIn: true });
-    const ethereum = mockEthereum('0');
-    mockLiberty({ ...BUILD, swap: { ...BUILD.swap, value: '1000000000000000000' } });
+  it('checks the allowance against the pinned router, never the cached quote’s spender', async () => {
+    cacheQuote({ spender: '0x9999999999999999999999999999999999999999', nativeIn: true });
+    const ethereum = mockEthereum('1000000000000000000');
+    mockLiberty();
 
     const response = await execute(server);
 
     expect(response.statusCode).toBe(200);
-    expect(ethereum.getERC20AllowanceByAddress).not.toHaveBeenCalled();
+    expect(ethereum.getERC20AllowanceByAddress).toHaveBeenCalledWith({}, WALLET, ROUTER, 18);
     expect(ethereum.sendTransactionForWallet).toHaveBeenCalledWith(
       WALLET,
-      expect.objectContaining({ value: '1000000000000000000' }),
+      expect.objectContaining({ to: ROUTER, value: 0 }),
     );
   });
 
-  it('refuses to send a transaction to anything but the quoted router', async () => {
+  it('sends nothing when the build is refused', async () => {
     cacheQuote();
     const ethereum = mockEthereum('1000000000000000000');
-    mockLiberty({ ...BUILD, swap: { ...BUILD.swap, to: '0x9999999999999999999999999999999999999999' } });
+    const liberty = mockLiberty();
+    const refused = Object.assign(new Error('refusing to send it'), { statusCode: 500 });
+    liberty.buildSwap.mockRejectedValue(refused);
 
     const response = await execute(server);
 

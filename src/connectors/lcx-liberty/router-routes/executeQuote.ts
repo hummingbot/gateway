@@ -1,4 +1,4 @@
-import { BigNumber, utils } from 'ethers';
+import { BigNumber } from 'ethers';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
@@ -35,47 +35,36 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
 
   logger.info(`Executing LCX Liberty quote ${quoteId} (Liberty ${libertyQuote.quoteId}) on ${network}`);
 
-  const spender = libertyQuote.spender;
-  if (!spender) {
-    throw httpErrors.serviceUnavailable(`LCX Liberty DEX has no router deployed on ${network}`);
-  }
-
-  // The input must be approved to the router the quote names (native coin needs none).
-  if (!libertyQuote.nativeIn) {
-    const tokenContract = ethereum.getContract(inputToken.address, ethereum.provider);
-    const allowance = await ethereum.getERC20AllowanceByAddress(
-      tokenContract,
-      walletAddress,
-      spender,
-      inputToken.decimals,
+  // Every input Gateway quotes is an ERC-20 from its token list, so it must be approved to
+  // the router. That is the router pinned for this network, never an address from the API.
+  const router = liberty.router;
+  const tokenContract = ethereum.getContract(inputToken.address, ethereum.provider);
+  const allowance = await ethereum.getERC20AllowanceByAddress(
+    tokenContract,
+    walletAddress,
+    router,
+    inputToken.decimals,
+  );
+  const required = BigNumber.from(libertyQuote.input.amount);
+  if (BigNumber.from(allowance.value).lt(required)) {
+    throw httpErrors.badRequest(
+      `Insufficient allowance for ${inputToken.symbol}. Required: ${toHuman(libertyQuote.input.amount, inputToken.decimals)}, ` +
+        `Current: ${toHuman(allowance.value.toString(), inputToken.decimals)}. ` +
+        `Approve ${router} with /chains/ethereum/approve.`,
     );
-    const required = BigNumber.from(libertyQuote.input.amount);
-    if (BigNumber.from(allowance.value).lt(required)) {
-      throw httpErrors.badRequest(
-        `Insufficient allowance for ${inputToken.symbol}. Required: ${toHuman(libertyQuote.input.amount, inputToken.decimals)}, ` +
-          `Current: ${toHuman(allowance.value.toString(), inputToken.decimals)}. ` +
-          `Approve ${spender} with /chains/ethereum/approve.`,
-      );
-    }
   }
 
   // Calldata for the quote the caller was shown, paying the output to the executing wallet.
+  // buildSwap refuses any transaction not addressed to the pinned router or carrying native value.
   const build = await liberty.buildSwap(libertyQuote.quoteId, walletAddress, LcxLibertyConfig.config.deadlineSecs);
-
-  // Only ever send to the router the allowance was checked against.
-  if (utils.getAddress(build.swap.to) !== utils.getAddress(spender)) {
-    throw httpErrors.internalServerError(
-      `LCX Liberty DEX built a transaction to ${build.swap.to}, not to the quoted router ${spender}; refusing to send it`,
-    );
-  }
 
   // Liberty's gas estimate (or a conservative default) is the floor under the node's own.
   const builtGas = Number(build.swap.gas);
   const gasLimit = Number.isFinite(builtGas) && builtGas > 0 ? builtGas : DEFAULT_GAS_LIMIT;
   const txResponse = await ethereum.sendTransactionForWallet(walletAddress, {
-    to: build.swap.to,
+    to: router,
     data: build.swap.data,
-    value: build.swap.value || '0',
+    value: 0,
     gasLimit,
     description: `LCX Liberty swap of ${libertyQuote.input.amount} ${inputToken.address}`,
   });

@@ -14,6 +14,9 @@ import { LcxLibertyQuoteSwapResponse } from '../schemas';
 
 export const CONNECTOR = 'lcx-liberty';
 
+// Drop a cached quote this long after Liberty's expiry (execute-quote already refuses it then).
+const QUOTE_EVICTION_GRACE_MS = 5000;
+
 /** What execute-quote needs from a quote, cached under the Gateway quoteId. */
 export interface LcxLibertyCachedQuote {
   network: string;
@@ -109,6 +112,10 @@ export async function quoteSwap(
     libertyQuote,
   };
   quoteCache.set(quoteId, CONNECTOR, cached, { network, baseToken, quoteToken, amount, side, slippagePct });
+  // A Liberty quote cannot be built after it expires, so drop it then: a bot that polls prices
+  // without executing them must not grow the cache without bound.
+  const ttlMs = Math.max(0, libertyQuote.expiresAt * 1000 - Date.now());
+  setTimeout(() => quoteCache.delete(quoteId), ttlMs + QUOTE_EVICTION_GRACE_MS).unref();
 
   return {
     quoteId,
@@ -126,7 +133,8 @@ export async function quoteSwap(
     ...(isApproximation ? { approximation: true } : {}),
     expirationTime: libertyQuote.expiresAt * 1000,
     ...(libertyQuote.gasEstimateWei ? { gasEstimate: libertyQuote.gasEstimateWei } : {}),
-    ...(libertyQuote.spender ? { allowanceTarget: libertyQuote.spender } : {}),
+    // The pinned router, which getQuote has already checked the quote's spender against.
+    allowanceTarget: liberty.router,
     venues: libertyQuote.venues,
   };
 }

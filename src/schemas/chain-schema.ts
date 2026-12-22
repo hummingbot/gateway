@@ -381,6 +381,17 @@ export const RouterQuoteSwapResponseSchema = Type.Composite(
             'True when a BUY was approximated via a sell-leg ExactIn quote because the router has no ExactOut route; amountOut is an estimate rather than exact',
         }),
       ),
+      allowanceTarget: Type.Optional(
+        Type.String({
+          description:
+            'EVM routers: the contract the input token must be approved to before execute-quote (approve it with /chains/ethereum/approve)',
+        }),
+      ),
+      expirationTime: Type.Optional(
+        Type.Number({
+          description: 'Unix timestamp (ms) after which the quote can no longer be executed, when the router sets one',
+        }),
+      ),
     }),
   ],
   { $id: 'RouterQuoteSwapResponse' },
