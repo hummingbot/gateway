@@ -4,6 +4,7 @@ import { FastifyPluginAsync } from 'fastify';
 import { ZeroXConfig } from '../../connectors/0x/0x.config';
 import { DFlowConfig } from '../../connectors/dflow/dflow.config';
 import { JupiterConfig } from '../../connectors/jupiter/jupiter.config';
+import { LcxLibertyConfig } from '../../connectors/lcx-liberty/lcx-liberty.config';
 import { MeteoraConfig } from '../../connectors/meteora/meteora.config';
 import { OkxConfig } from '../../connectors/okx/okx.config';
 import { OrcaConfig } from '../../connectors/orca/orca.config';
@@ -90,6 +91,12 @@ export const connectorsConfig = [
     trading_types: [...OkxConfig.tradingTypes],
     chain: OkxConfig.chain,
     networks: [...OkxConfig.networks],
+  },
+  {
+    name: 'lcx-liberty',
+    trading_types: [...LcxLibertyConfig.tradingTypes],
+    chain: LcxLibertyConfig.chain,
+    networks: [...LcxLibertyConfig.networks],
   },
   {
     name: 'titan',

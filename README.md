@@ -88,6 +88,7 @@ Both RPC providers maintain full backward compatibility - networks default to st
 | PancakeSwap | Ethereum/EVM | ✅ | ✅ | ✅ | Multi-chain DEX with V2 AMM, V3 CLMM, and Smart Router |
 | Uniswap | Ethereum/EVM | ✅ | ✅ | ✅ | Complete V2 AMM, V3 CLMM, and Smart Order Router |
 | 0x | Ethereum/EVM | ✅ | ❌ | ❌ | DEX aggregator with professional market making features |
+| LCX Liberty DEX | Ethereum/EVM | ✅ | ❌ | ❌ | DEX aggregator routing across 100+ venues on 22 EVM chains, no swap fee |
 
 #### Trading Types Explained:
 - **Router**: DEX aggregators that find optimal swap routes across multiple liquidity sources
@@ -122,7 +123,7 @@ Gateway uses [Swagger](https://swagger.io/) for API documentation. When running 
 The trading type is a path segment and the connector is a `connector` parameter, so
 one set of routes covers every DEX.
 
-**Router** (`/trading/router/*`) — aggregators that route across pools (Jupiter, 0x, dflow, okx, titan, Uniswap, PancakeSwap):
+**Router** (`/trading/router/*`) — aggregators that route across pools (Jupiter, 0x, dflow, okx, titan, LCX Liberty DEX, Uniswap, PancakeSwap):
 - `GET /trading/router/quote-swap` - Quote a swap (returns a `quoteId`)
 - `POST /trading/router/execute-quote` - Execute a previously fetched quote by id
 - `POST /trading/router/execute-swap` - Quote and execute in one call

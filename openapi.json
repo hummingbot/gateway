@@ -1034,6 +1034,14 @@
           "approximation": {
             "description": "True when a BUY was approximated via a sell-leg ExactIn quote because the router has no ExactOut route; amountOut is an estimate rather than exact",
             "type": "boolean"
+          },
+          "allowanceTarget": {
+            "description": "EVM routers: the contract the input token must be approved to before execute-quote (approve it with /chains/ethereum/approve)",
+            "type": "string"
+          },
+          "expirationTime": {
+            "description": "Unix timestamp (ms) after which the quote can no longer be executed, when the router sets one",
+            "type": "number"
           }
         },
         "required": [
@@ -3114,7 +3122,8 @@
               "titan",
               "uniswap",
               "pancakeswap",
-              "0x"
+              "0x",
+              "lcx-liberty"
             ],
             "type": "string",
             "example": "jupiter"
@@ -3168,7 +3177,8 @@
               "titan",
               "uniswap",
               "pancakeswap",
-              "0x"
+              "0x",
+              "lcx-liberty"
             ],
             "type": "string",
             "example": "jupiter"
@@ -3217,7 +3227,8 @@
               "jupiter",
               "dflow",
               "okx",
-              "titan"
+              "titan",
+              "lcx-liberty"
             ],
             "type": "boolean"
           }
@@ -3265,7 +3276,8 @@
               "titan",
               "uniswap",
               "pancakeswap",
-              "0x"
+              "0x",
+              "lcx-liberty"
             ],
             "type": "string",
             "example": "jupiter"
@@ -3314,7 +3326,8 @@
               "jupiter",
               "dflow",
               "okx",
-              "titan"
+              "titan",
+              "lcx-liberty"
             ],
             "type": "boolean"
           },
@@ -6526,7 +6539,8 @@
                 "titan",
                 "uniswap",
                 "pancakeswap",
-                "0x"
+                "0x",
+                "lcx-liberty"
               ],
               "type": "string"
             },
@@ -6610,7 +6624,8 @@
                 "jupiter",
                 "dflow",
                 "okx",
-                "titan"
+                "titan",
+                "lcx-liberty"
               ],
               "type": "boolean"
             },
