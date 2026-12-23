@@ -20,6 +20,7 @@
         "dflow/router",
         "okx/router",
         "titan/router",
+        "bloxroute/router",
         "raydium/amm",
         "raydium/clmm",
         "meteora/clmm",

@@ -18,6 +18,9 @@
 import { executeQuote as zeroXExecuteQuote } from '../connectors/0x/router-routes/executeQuote';
 import { executeSwap as zeroXExecuteSwap } from '../connectors/0x/router-routes/executeSwap';
 import { quoteSwap as zeroXQuoteSwap } from '../connectors/0x/router-routes/quoteSwap';
+import { executeQuote as bloxrouteExecuteQuote } from '../connectors/bloxroute/router-routes/executeQuote';
+import { executeSwap as bloxrouteExecuteSwap } from '../connectors/bloxroute/router-routes/executeSwap';
+import { quoteSwap as bloxrouteQuoteSwap } from '../connectors/bloxroute/router-routes/quoteSwap';
 import { executeQuote as dflowExecuteQuote } from '../connectors/dflow/router-routes/executeQuote';
 import { executeSwap as dflowExecuteSwap } from '../connectors/dflow/router-routes/executeSwap';
 import { quoteSwap as dflowQuoteSwap } from '../connectors/dflow/router-routes/quoteSwap';
@@ -195,6 +198,32 @@ const ROUTER_REGISTRY: Record<string, RouterOps> = {
         a.approximateIfNoExactOut,
       ),
     executeQuote: okxExecuteQuote,
+  },
+  bloxroute: {
+    chain: 'solana',
+    quoteSwap: (a) =>
+      bloxrouteQuoteSwap(
+        a.network,
+        a.baseToken,
+        a.quoteToken,
+        a.amount,
+        a.side,
+        a.slippagePct,
+        a.approximateIfNoExactOut,
+        a.walletAddress,
+      ),
+    executeSwap: (a) =>
+      bloxrouteExecuteSwap(
+        a.walletAddress,
+        a.network,
+        a.baseToken,
+        a.quoteToken,
+        a.amount,
+        a.side,
+        a.slippagePct,
+        a.approximateIfNoExactOut,
+      ),
+    executeQuote: bloxrouteExecuteQuote,
   },
   titan: {
     chain: 'solana',

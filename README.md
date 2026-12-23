@@ -122,7 +122,7 @@ Gateway uses [Swagger](https://swagger.io/) for API documentation. When running 
 The trading type is a path segment and the connector is a `connector` parameter, so
 one set of routes covers every DEX.
 
-**Router** (`/trading/router/*`) — aggregators that route across pools (Jupiter, 0x, dflow, okx, titan, Uniswap, PancakeSwap):
+**Router** (`/trading/router/*`) — aggregators that route across pools (Jupiter, 0x, dflow, okx, titan, bloXroute, Uniswap, PancakeSwap):
 - `GET /trading/router/quote-swap` - Quote a swap (returns a `quoteId`)
 - `POST /trading/router/execute-quote` - Execute a previously fetched quote by id
 - `POST /trading/router/execute-swap` - Quote and execute in one call

@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "apiUrl": {
+      "type": "string",
+      "description": "Base URL of the bloXroute Solana aggregator API"
+    },
+    "slippagePct": {
+      "type": "number",
+      "description": "Default slippage percentage for swaps (e.g., 1 = 1%)"
+    },
+    "priorityFeeLamports": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Total priority fee per swap in lamports; 0 = Gateway's network estimate"
+    }
+  },
+  "additionalProperties": false,
+  "required": ["apiUrl", "slippagePct", "priorityFeeLamports"]
+}

@@ -1,3 +1,16 @@
+// Kit 8 for version-1 transactions. Aliased because the Orca SDKs need Kit 5, which cannot read them.
+import {
+  compileTransaction,
+  createKeyPairFromBytes,
+  decompileTransactionMessage,
+  getBase64EncodedWireTransaction,
+  getCompiledTransactionMessageDecoder,
+  getSignatureFromTransaction,
+  getTransactionDecoder,
+  getTransactionEncoder,
+  setTransactionMessagePriorityFeeLamports,
+  signTransaction,
+} from '@solana/kit-v8';
 import {
   TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
@@ -59,6 +72,7 @@ import { TokenService } from '../../services/token-service';
 import { getSafeWalletFilePath, isHardwareWallet as isHardwareWalletUtil } from '../../wallet/utils';
 import { ReportBalance, WalletTokenBalance, balancesByKey } from '../wallet-balances';
 
+import { fetchTransaction } from './fetch-transaction';
 import { parseSolanaError } from './solana-error-parser';
 import { SolanaLedger } from './solana-ledger';
 import { PriorityFeeResult, SolanaPriorityFees } from './solana-priority-fees';
@@ -1046,10 +1060,7 @@ export class Solana {
 
   // returns a Solana TransactionResponse for a txHash.
   async getTransaction(payerSignature: string): Promise<VersionedTransactionResponse | null> {
-    return this.connection.getTransaction(payerSignature, {
-      commitment: 'confirmed',
-      maxSupportedTransactionVersion: 0,
-    });
+    return fetchTransaction(this.connection, payerSignature);
   }
 
   // returns a Solana TransactionStatusCode for a txData.
@@ -1165,10 +1176,7 @@ export class Solana {
       logger.info(`Using polling-based confirmation for transaction ${signature}`);
       const confirmationPromise = (async () => {
         // Use getTransaction instead of getSignatureStatuses for more reliability
-        const txData = await this.connection.getTransaction(signature, {
-          commitment: 'confirmed',
-          maxSupportedTransactionVersion: 0,
-        });
+        const txData = await fetchTransaction(this.connection, signature);
 
         if (!txData) {
           return { confirmed: false };
@@ -1321,10 +1329,7 @@ export class Solana {
     if (!signature) return;
     if (!txData) {
       try {
-        txData = await this.connection.getTransaction(signature, {
-          commitment: 'confirmed',
-          maxSupportedTransactionVersion: 0,
-        });
+        txData = await fetchTransaction(this.connection, signature);
       } catch {
         return;
       }
@@ -1446,6 +1451,67 @@ export class Solana {
       const actualFee = this.getFee(txData);
       logger.info(`Transaction ${signature} confirmed with total fee: ${actualFee.toFixed(6)} SOL`);
       return { signature, fee: actualFee };
+    }
+    await this.throwIfLandedWithError(signature);
+    throw this.confirmationTimeoutError(signature, interruptedBy);
+  }
+
+  /**
+   * Simulate, sign, send and confirm a version-1 transaction (SIMD-0385) — the counterpart of
+   * sendAndConfirmTransactionForWallet for a format web3.js 1.x has no type for, built on Kit.
+   *
+   * The compute unit limit is left as built, since the builder knows what the route may need
+   * on-chain beyond what one simulation uses. `priorityFeeLamports` is the total to pay; by
+   * default it is the estimated price per compute unit over that whole limit.
+   */
+  public async sendAndConfirmV1TransactionForWallet(
+    unsignedTx: Uint8Array,
+    address: string,
+    priorityFeeLamports?: number,
+  ): Promise<{ signature: string; fee: number }> {
+    const { messageBytes, signatures } = getTransactionDecoder().decode(unsignedTx);
+    const message = decompileTransactionMessage(getCompiledTransactionMessageDecoder().decode(messageBytes));
+    if (message.version !== 1) {
+      throw httpErrors.badRequest(`Expected a version-1 Solana transaction, got version ${message.version}`);
+    }
+    if (Object.keys(signatures).join() !== address) {
+      throw httpErrors.badRequest(`Refusing to sign: ${address} is not the transaction's only signer and fee payer`);
+    }
+    const { wallet, walletType } = await this.prepareWallet(address);
+    if (walletType !== 'local') {
+      throw httpErrors.badRequest(
+        'Hardware wallets are not supported for version-1 Solana transactions. Use a local wallet or another connector.',
+      );
+    }
+
+    const priorityFee =
+      priorityFeeLamports ??
+      Math.ceil(
+        (await this.estimateGasPrice()) * (message.config?.computeUnitLimit ?? this.config.defaultComputeUnits),
+      );
+    const tx = compileTransaction(setTransactionMessagePriorityFeeLamports(BigInt(priorityFee), message));
+
+    // Requested raw because web3.js can only simulate its own transaction classes, and through
+    // this connection to keep its rate-limit handling. The blockhash is kept, so what is
+    // simulated is what is sent.
+    const simulation = await (this.connection as any)._rpcRequest('simulateTransaction', [
+      getBase64EncodedWireTransaction(tx),
+      { encoding: 'base64', commitment: 'confirmed', sigVerify: false, replaceRecentBlockhash: false },
+    ]);
+    if (simulation.error) {
+      throw httpErrors.simulationFailed(`Transaction simulation failed: ${simulation.error.message}`);
+    }
+    Solana.throwIfSimulationReturnedError(simulation.result.value);
+
+    const signedTx = await signTransaction([await createKeyPairFromBytes((wallet as Keypair).secretKey)], tx);
+    logger.info(`Sending version-1 transaction with total priority fee of ${priorityFee} lamports`);
+    const { confirmed, signature, txData, interruptedBy } = await this._sendAndConfirmRawTransaction(
+      Uint8Array.from(getTransactionEncoder().encode(signedTx)),
+      getSignatureFromTransaction(signedTx),
+    );
+    if (confirmed) {
+      // Data can lag confirmation; the fee is then unknown here, but the swap did land.
+      return { signature, fee: this.getFee(txData) };
     }
     await this.throwIfLandedWithError(signature);
     throw this.confirmationTimeoutError(signature, interruptedBy);
@@ -1654,14 +1720,7 @@ export class Solana {
     useParsed: boolean = false,
   ): Promise<any> {
     for (let i = 0; i < maxRetries; i++) {
-      const txData = useParsed
-        ? await this.connection.getParsedTransaction(signature, {
-            maxSupportedTransactionVersion: 0,
-          })
-        : await this.connection.getTransaction(signature, {
-            commitment: 'confirmed',
-            maxSupportedTransactionVersion: 0,
-          });
+      const txData = await fetchTransaction(this.connection, signature, useParsed);
       if (txData) return txData;
       if (i < maxRetries - 1) {
         logger.info(`Transaction ${signature} data not yet available, retry ${i + 1}/${maxRetries}...`);
@@ -1855,6 +1914,8 @@ export class Solana {
    */
   private async _sendAndConfirmRawTransaction(
     serializedTx: Buffer | Uint8Array,
+    // Legacy and v0 transactions start with a signature count and then the signatures.
+    txSignature: string = bs58.encode(Uint8Array.from(serializedTx).subarray(1, 65)),
   ): Promise<{ confirmed: boolean; signature: string; txData: any; interruptedBy?: string }> {
     const { lastValidBlockHeight } = await this.connection.getLatestBlockhash('confirmed');
 
@@ -1885,10 +1946,10 @@ export class Solana {
         throw sendError;
       }
       // The same signed bytes already landed (an identical transaction built on an
-      // unchanged blockhash): its signature is the first one in the wire format, so
-      // report that transaction as it stands on chain rather than a failure.
+      // unchanged blockhash): report that transaction as it stands on chain rather than
+      // a failure.
       if (/already been processed/.test(sendError.message ?? '')) {
-        const landed = bs58.encode(Uint8Array.from(serializedTx).subarray(1, 65));
+        const landed = txSignature;
         const txData = await this._fetchTransactionWithRetry(landed, 3, 500);
         if (!txData) {
           throw new Error(`RPC reports ${landed} already processed, but it cannot be found`);

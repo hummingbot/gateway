@@ -3111,6 +3111,7 @@
               "jupiter",
               "dflow",
               "okx",
+              "bloxroute",
               "titan",
               "uniswap",
               "pancakeswap",
@@ -3165,6 +3166,7 @@
               "jupiter",
               "dflow",
               "okx",
+              "bloxroute",
               "titan",
               "uniswap",
               "pancakeswap",
@@ -3217,6 +3219,7 @@
               "jupiter",
               "dflow",
               "okx",
+              "bloxroute",
               "titan"
             ],
             "type": "boolean"
@@ -3262,6 +3265,7 @@
               "jupiter",
               "dflow",
               "okx",
+              "bloxroute",
               "titan",
               "uniswap",
               "pancakeswap",
@@ -3314,6 +3318,7 @@
               "jupiter",
               "dflow",
               "okx",
+              "bloxroute",
               "titan"
             ],
             "type": "boolean"
@@ -6523,6 +6528,7 @@
                 "jupiter",
                 "dflow",
                 "okx",
+                "bloxroute",
                 "titan",
                 "uniswap",
                 "pancakeswap",
@@ -6610,6 +6616,7 @@
                 "jupiter",
                 "dflow",
                 "okx",
+                "bloxroute",
                 "titan"
               ],
               "type": "boolean"
