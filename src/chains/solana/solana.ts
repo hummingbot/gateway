@@ -801,6 +801,34 @@ export class Solana {
     }
   }
 
+  private mergeTokenAccountIntoMap(
+    tokenAccountsMap: Map<string, TokenAccount>,
+    mintAddress: string,
+    entry: TokenAccount,
+    tokenInList?: { decimals: number },
+  ): void {
+    const existing = tokenAccountsMap.get(mintAddress);
+    if (!existing) {
+      tokenAccountsMap.set(mintAddress, entry);
+      return;
+    }
+    const totalAmount = BigInt(existing.parsedAccount.amount) + BigInt(entry.parsedAccount.amount);
+    const decimals = existing.parsedAccount.decimals ?? entry.parsedAccount.decimals ?? tokenInList?.decimals;
+    const uiAmount =
+      decimals != null
+        ? Number(totalAmount) / Math.pow(10, decimals)
+        : (existing.parsedAccount.uiAmount ?? 0) + (entry.parsedAccount.uiAmount ?? 0);
+    tokenAccountsMap.set(mintAddress, {
+      parsedAccount: {
+        ...existing.parsedAccount,
+        amount: totalAmount,
+        decimals,
+        uiAmount,
+      },
+      value: entry.value,
+    });
+  }
+
   /**
    * Fetch all token accounts for a public key
    * Always uses base64 encoding for reliability across all RPC providers (Helius, standard RPC)
@@ -836,25 +864,29 @@ export class Solana {
           // still leaves it out, since processTokenListOnly walks the list, not this map.
           const tokenInList = tokenList.find((t) => t.address === mintAddress);
 
-          // Store in the same format as parsed accounts
-          tokenAccountsMap.set(mintAddress, {
-            parsedAccount: {
-              mint: accountInfo.mint,
-              owner: accountInfo.owner,
-              amount: accountInfo.amount,
-              decimals: tokenInList?.decimals,
-              uiAmount: tokenInList ? Number(accountInfo.amount) / Math.pow(10, tokenInList.decimals) : undefined,
-              isNative: accountInfo.isNative !== null && accountInfo.isNativeOption === 1,
-              delegatedAmount: accountInfo.delegateOption ? accountInfo.delegatedAmount : BigInt(0),
-              delegate: accountInfo.delegateOption ? accountInfo.delegate : null,
-              state: accountInfo.state === 1 ? 'initialized' : accountInfo.state === 2 ? 'frozen' : 'uninitialized',
-              isInitialized: accountInfo.state !== 0,
-              isFrozen: accountInfo.state === 2,
-              rentExemptReserve: accountInfo.isNative,
-              closeAuthority: accountInfo.closeAuthorityOption ? accountInfo.closeAuthority : null,
+          this.mergeTokenAccountIntoMap(
+            tokenAccountsMap,
+            mintAddress,
+            {
+              parsedAccount: {
+                mint: accountInfo.mint,
+                owner: accountInfo.owner,
+                amount: accountInfo.amount,
+                decimals: tokenInList?.decimals,
+                uiAmount: tokenInList ? Number(accountInfo.amount) / Math.pow(10, tokenInList.decimals) : undefined,
+                isNative: accountInfo.isNative !== null && accountInfo.isNativeOption === 1,
+                delegatedAmount: accountInfo.delegateOption ? accountInfo.delegatedAmount : BigInt(0),
+                delegate: accountInfo.delegateOption ? accountInfo.delegate : null,
+                state: accountInfo.state === 1 ? 'initialized' : accountInfo.state === 2 ? 'frozen' : 'uninitialized',
+                isInitialized: accountInfo.state !== 0,
+                isFrozen: accountInfo.state === 2,
+                rentExemptReserve: accountInfo.isNative,
+                closeAuthority: accountInfo.closeAuthorityOption ? accountInfo.closeAuthority : null,
+              },
+              value: account,
             },
-            value: account,
-          });
+            tokenInList,
+          );
         } catch (decodeError) {
           logger.warn(`Error decoding base64 account: ${decodeError.message}`);
         }
@@ -909,7 +941,7 @@ export class Solana {
           const accountData = AccountLayout.decode(data);
           const mintAddress = accountData.mint.toString();
 
-          tokenAccountsMap.set(mintAddress, {
+          this.mergeTokenAccountIntoMap(tokenAccountsMap, mintAddress, {
             parsedAccount: {
               mint: accountData.mint,
               owner: accountData.owner,
