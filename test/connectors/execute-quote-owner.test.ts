@@ -1,4 +1,5 @@
 import { executeQuote as zeroX } from '../../src/connectors/0x/router-routes/executeQuote';
+import { executeQuote as bloxroute } from '../../src/connectors/bloxroute/router-routes/executeQuote';
 import { executeQuote as dflow } from '../../src/connectors/dflow/router-routes/executeQuote';
 import { executeQuote as jupiter } from '../../src/connectors/jupiter/router-routes/executeQuote';
 import { executeQuote as okx } from '../../src/connectors/okx/router-routes/executeQuote';
@@ -15,6 +16,7 @@ import { quoteCache } from '../../src/services/quote-cache';
 describe('executeQuote refuses a quote another connector cached', () => {
   const executors: Array<[string, typeof jupiter]> = [
     ['0x', zeroX],
+    ['bloxroute', bloxroute],
     ['dflow', dflow],
     ['jupiter', jupiter],
     ['okx', okx],

@@ -112,6 +112,10 @@ configurations:
     configurationPath: connectors/okx.yml
     schemaPath: okx-schema.json
 
+  $namespace bloxroute:
+    configurationPath: connectors/bloxroute.yml
+    schemaPath: bloxroute-schema.json
+
   $namespace titan:
     configurationPath: connectors/titan.yml
     schemaPath: titan-schema.json

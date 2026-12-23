@@ -11,7 +11,7 @@ This directory contains comprehensive test suites for the Gateway API. The test 
     /ethereum/                # Ethereum chain + its routes
     /solana/                  # Solana chain + its routes
   /connectors/                # Connector tests, one directory per connector
-    /0x/ /dflow/ /jupiter/ /okx/ /titan/          # router-only connectors
+    /0x/ /bloxroute/ /dflow/ /jupiter/ /okx/ /titan/  # router-only connectors
     /meteora/ /orca/ /raydium/ /pancakeswap-sol/  # Solana AMM/CLMM
     /pancakeswap/ /uniswap/                       # EVM AMM/CLMM
       /router-routes/ /amm-routes/ /clmm-routes/  # by trading type

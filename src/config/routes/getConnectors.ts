@@ -2,6 +2,7 @@ import { Type, Static } from '@sinclair/typebox';
 import { FastifyPluginAsync } from 'fastify';
 
 import { ZeroXConfig } from '../../connectors/0x/0x.config';
+import { BloxrouteConfig } from '../../connectors/bloxroute/bloxroute.config';
 import { DFlowConfig } from '../../connectors/dflow/dflow.config';
 import { JupiterConfig } from '../../connectors/jupiter/jupiter.config';
 import { MeteoraConfig } from '../../connectors/meteora/meteora.config';
@@ -96,6 +97,12 @@ export const connectorsConfig = [
     trading_types: [...TitanConfig.tradingTypes],
     chain: TitanConfig.chain,
     networks: [...TitanConfig.networks],
+  },
+  {
+    name: 'bloxroute',
+    trading_types: [...BloxrouteConfig.tradingTypes],
+    chain: BloxrouteConfig.chain,
+    networks: [...BloxrouteConfig.networks],
   },
 ];
 

@@ -1,0 +1,11 @@
+# bloXroute Solana aggregator API. The default is the free tier: no account or API key,
+# rate-limited per IP address (see src/connectors/bloxroute/README.md)
+apiUrl: 'https://api-dev.blox.ag'
+
+# Default slippage percentage for swaps (e.g., 1 = 1%)
+slippagePct: 1
+
+# Total priority fee per swap, in lamports
+# 0 = use Gateway's own estimate for the network, bounded by minPriorityFeePerCU and
+# maxPriorityFeePerCU in conf/chains/solana/mainnet-beta.yml
+priorityFeeLamports: 0
