@@ -1,6 +1,7 @@
 import { BigNumber, utils } from 'ethers';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
+import { resolveSwapAmounts } from '../../../chains/ethereum/swap-amounts';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
@@ -115,13 +116,22 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   const expectedAmountIn = parseFloat(quote.trade.inputAmount.toExact());
   const expectedAmountOut = parseFloat(quote.trade.outputAmount.toExact());
 
+  const { amountIn, amountOut } = resolveSwapAmounts(
+    txReceipt,
+    walletAddress,
+    inputToken,
+    outputToken,
+    expectedAmountIn,
+    expectedAmountOut,
+  );
+
   // Use the new handleExecuteQuoteTransactionConfirmation helper
   const result = ethereum.handleExecuteQuoteTransactionConfirmation(
     txReceipt,
     inputToken.address,
     outputToken.address,
-    expectedAmountIn,
-    expectedAmountOut,
+    amountIn,
+    amountOut,
     side,
     undefined,
     slippagePct,
@@ -143,9 +153,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   }
 
   // Transaction confirmed (status === 1)
-  logger.info(
-    `Swap executed successfully: ${expectedAmountIn} ${inputToken.symbol} -> ${expectedAmountOut} ${outputToken.symbol}`,
-  );
+  logger.info(`Swap executed successfully: ${amountIn} ${inputToken.symbol} -> ${amountOut} ${outputToken.symbol}`);
 
   // Remove quote from cache only after successful execution (confirmed)
   quoteCache.delete(quoteId);

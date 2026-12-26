@@ -2,6 +2,7 @@ import { BigNumber, utils, ethers } from 'ethers';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { MAX_UINT48 } from '../../../chains/ethereum/routes/approve';
+import { resolveSwapAmounts } from '../../../chains/ethereum/swap-amounts';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
@@ -12,50 +13,6 @@ const PERMIT2_ADDRESS = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 
 // Floor under the estimated gas limit of a Universal Router swap
 const UNIVERSAL_ROUTER_SWAP_GAS_LIMIT = 500000;
-
-const TRANSFER_TOPIC = utils.id('Transfer(address,address,uint256)');
-
-// A route can split a fill across pools or send a refund. Measure the wallet's
-// net transfer for each token, excluding movements between pools and the router.
-function walletTransferAmount(
-  receipt: ethers.providers.TransactionReceipt,
-  wallet: string,
-  token: { address: string; decimals: number },
-  leg: 'input' | 'output',
-): number | undefined {
-  if (!utils.isHexString(token.address, 20) || !utils.isHexString(wallet, 20)) return;
-  if (!Number.isInteger(token.decimals) || token.decimals < 0 || token.decimals > 255) return;
-  const account = utils.hexZeroPad(wallet, 32).toLowerCase();
-  let net = BigNumber.from(0);
-  let matched = false;
-  if (!Array.isArray(receipt.logs)) return;
-  const seen = new Set<number>();
-  for (const log of receipt.logs) {
-    if (!log || typeof log.address !== 'string') return;
-    if (log.removed || log.address.toLowerCase() !== token.address.toLowerCase()) continue;
-    if (!Array.isArray(log.topics) || typeof log.topics[0] !== 'string') return;
-    if (log.topics[0].toLowerCase() !== TRANSFER_TOPIC) continue;
-    // A malformed event makes a partial sum unreliable.
-    if (
-      log.topics.length !== 3 ||
-      !log.topics.slice(1).every((t) => typeof t === 'string' && /^0x0{24}[0-9a-f]{40}$/i.test(t)) ||
-      !utils.isHexString(log.data, 32)
-    ) {
-      return;
-    }
-    if (log.logIndex != null) {
-      if (seen.has(log.logIndex)) return;
-      seen.add(log.logIndex);
-    }
-    const from = log.topics[1].toLowerCase() === account;
-    const to = log.topics[2].toLowerCase() === account;
-    if (from === to) continue;
-    net = to ? net.add(log.data) : net.sub(log.data);
-    matched = true;
-  }
-  const amount = leg === 'output' ? net : net.mul(-1);
-  if (matched && !amount.isNegative()) return Number(utils.formatUnits(amount, token.decimals));
-}
 
 async function executeQuote(walletAddress: string, network: string, quoteId: string): Promise<SwapExecuteResponseType> {
   // Retrieve cached quote
@@ -252,18 +209,14 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
 
   // Keep the confirmed transaction hash even when a leg has no readable
   // ERC-20 transfers (for example a native payout).
-  let amountIn = parseFloat(quote.trade.inputAmount.toExact());
-  let amountOut = parseFloat(quote.trade.outputAmount.toExact());
-  if (txReceipt?.status === 1) {
-    const spent = walletTransferAmount(txReceipt, walletAddress, inputToken, 'input');
-    const received = walletTransferAmount(txReceipt, walletAddress, outputToken, 'output');
-    if (spent === undefined || received === undefined) {
-      const missing = spent === undefined ? (received === undefined ? 'input and output' : 'input') : 'output';
-      logger.warn(`No reliable ${missing} transfers in ${txReceipt.transactionHash}, using quoted ${missing}.`);
-    }
-    amountIn = spent ?? amountIn;
-    amountOut = received ?? amountOut;
-  }
+  const { amountIn, amountOut } = resolveSwapAmounts(
+    txReceipt,
+    walletAddress,
+    inputToken,
+    outputToken,
+    parseFloat(quote.trade.inputAmount.toExact()),
+    parseFloat(quote.trade.outputAmount.toExact()),
+  );
 
   // Use the new handleExecuteQuoteTransactionConfirmation helper
   // Pass txHash for pending transactions (when txReceipt is null)

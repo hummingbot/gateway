@@ -1,0 +1,85 @@
+import { BigNumber, ethers, utils } from 'ethers';
+
+import { Ethereum } from '../../src/chains/ethereum/ethereum';
+import { ZeroX } from '../../src/connectors/0x/0x';
+import { executeQuote as zeroX } from '../../src/connectors/0x/router-routes/executeQuote';
+import { executeQuote as pancake } from '../../src/connectors/pancakeswap/router-routes/executeQuote';
+import { quoteCache } from '../../src/services/quote-cache';
+
+jest.mock('../../src/services/quote-cache');
+
+const wallet = '0x628010e5b0c4dc04caf498312486841630f8b567';
+const pool = '0xb4cb800910b228ed3d0834cf79d697127bbb00e5';
+const weth = { address: '0x4200000000000000000000000000000000000006', symbol: 'WETH', decimals: 18 };
+const usdc = { address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', symbol: 'USDC', decimals: 6 };
+const hash = '0x' + 'ab'.repeat(32);
+const transfer = (token: typeof weth, from: string, to: string, amount: string) => ({
+  address: token.address,
+  topics: [utils.id('Transfer(address,address,uint256)'), utils.hexZeroPad(from, 32), utils.hexZeroPad(to, 32)],
+  data: utils.hexZeroPad(utils.parseUnits(amount, token.decimals).toHexString(), 32),
+});
+
+jest.mock('../../src/connectors/0x/0x');
+describe.each([
+  ['PancakeSwap', pancake],
+  ['0x', zeroX],
+] as const)('%s receipt amounts', (_, executeQuote) => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  async function run(
+    logs: any[],
+    { input = weth, output = usdc, side = 'SELL', quotedIn = '0.0012', quotedOut = '2.052311', status = 1 } = {},
+  ) {
+    (quoteCache.get as jest.Mock).mockReturnValue({
+      sellTokenAddress: input.address,
+      buyTokenAddress: output.address,
+      sellAmount: utils.parseUnits(quotedIn, input.decimals).toString(),
+      buyAmount: utils.parseUnits(quotedOut, output.decimals).toString(),
+      request: { inputToken: input, outputToken: output, side, amount: quotedIn, slippagePct: 1 },
+      quote: {
+        trade: {
+          inputAmount: { quotient: utils.parseUnits(quotedIn, input.decimals), toExact: () => quotedIn },
+          outputAmount: { toExact: () => quotedOut },
+        },
+        methodParameters: { to: pool, calldata: '0x', value: '0x0' },
+      },
+    });
+    (ZeroX.getInstance as jest.Mock).mockResolvedValue({ formatTokenAmount: utils.formatUnits });
+    const receipt = {
+      transactionHash: hash,
+      status,
+      logs,
+      gasUsed: BigNumber.from(21000),
+      effectiveGasPrice: BigNumber.from(1000000000),
+    };
+    jest.spyOn(Ethereum, 'getInstance').mockResolvedValue({
+      getToken: async (address: string) => (address === input.address ? input : output),
+      getERC20AllowanceByAddress: async () => ({ value: ethers.constants.MaxUint256 }),
+      nativeTokenSymbol: 'ETH',
+      isHardwareWallet: async () => false,
+      getContract: () => ({ allowance: async () => ethers.constants.MaxUint256 }),
+      sendTransactionForWallet: async () => ({ hash }),
+      handleTransactionExecution: async () => (status === null ? null : receipt),
+      handleExecuteQuoteTransactionConfirmation: Ethereum.prototype.handleExecuteQuoteTransactionConfirmation,
+    } as any);
+    return executeQuote(wallet, 'base', 'quote-id');
+  }
+
+  it('nets refunds and sums split credits', async () => {
+    const result = await run([
+      transfer(weth, wallet, pool, '0.0012'),
+      transfer(weth, pool, wallet, '0.0001'),
+      transfer(usdc, pool, wallet, '1.1'),
+      transfer(usdc, pool, wallet, '1.2'),
+    ]);
+    expect(result.data).toMatchObject({ amountIn: 0.0011, amountOut: 2.3, fee: 0.000021 });
+  });
+  it('retains the quote only for the missing leg', async () => {
+    const result = await run([transfer(weth, wallet, pool, '0.001')]);
+    expect(result.data).toMatchObject({ amountIn: 0.001, amountOut: 2.052311 });
+    expect(result.signature).toBe(hash);
+  });
+});
