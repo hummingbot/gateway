@@ -83,7 +83,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     amountIn,
     amountOut,
     undefined,
-    undefined,
+    txResponse.hash,
     quoteCache.getRequest(quoteId, '0x')?.slippagePct,
   );
 

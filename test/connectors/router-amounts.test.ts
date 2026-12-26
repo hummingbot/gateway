@@ -68,6 +68,19 @@ describe.each([
     return executeQuote(wallet, 'base', 'quote-id');
   }
 
+  it('returns the submitted hash while the receipt is pending', async () => {
+    const result = await run([], { status: null });
+    expect(result.status).toBe(0);
+    expect(result.signature).toBe(hash);
+    expect(result.data).toBeUndefined();
+    expect(quoteCache.delete).not.toHaveBeenCalled();
+  });
+
+  it('rejects a reverted receipt instead of reporting a fill', async () => {
+    await expect(run([], { status: 0 })).rejects.toThrow(/failed|reverted/i);
+    expect(quoteCache.delete).not.toHaveBeenCalled();
+  });
+
   it('nets refunds and sums split credits', async () => {
     const result = await run([
       transfer(weth, wallet, pool, '0.0012'),

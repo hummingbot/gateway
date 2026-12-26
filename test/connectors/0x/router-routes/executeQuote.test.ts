@@ -108,7 +108,7 @@ describe('POST /execute-quote (0x)', () => {
       0.1,
       150,
       undefined,
-      undefined,
+      ethereum.txResponse.hash,
       0.5,
     );
     expect(parseWire(response.body)).toMatchObject({ signature: '0xabcdef', status: 1 });

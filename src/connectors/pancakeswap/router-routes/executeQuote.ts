@@ -55,6 +55,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
 
   // Execute the swap transaction
   let txReceipt;
+  let txHash: string | undefined;
 
   try {
     const txResponse = await ethereum.sendTransactionForWallet(walletAddress, {
@@ -64,6 +65,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       gasLimit: UNIVERSAL_ROUTER_SWAP_GAS_LIMIT,
       description: `Universal Router swap of ${inputToken.symbol}`,
     });
+    txHash = txResponse.hash;
     txReceipt = await ethereum.handleTransactionExecution(txResponse);
 
     // Log transaction info if available
@@ -133,12 +135,12 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     amountIn,
     amountOut,
     side,
-    undefined,
+    txHash,
     slippagePct,
   );
 
   // Handle different transaction states
-  if (result.status === 0) {
+  if (result.status === -1) {
     // Transaction failed
     logger.error(`Transaction failed on-chain. Receipt: ${JSON.stringify(txReceipt)}`);
     throw httpErrors.internalServerError(
