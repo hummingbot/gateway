@@ -4,6 +4,7 @@ import { Ethereum } from '../../src/chains/ethereum/ethereum';
 import { ZeroX } from '../../src/connectors/0x/0x';
 import { executeQuote as zeroX } from '../../src/connectors/0x/router-routes/executeQuote';
 import { executeQuote as pancake } from '../../src/connectors/pancakeswap/router-routes/executeQuote';
+import { logger } from '../../src/services/logger';
 import { quoteCache } from '../../src/services/quote-cache';
 
 jest.mock('../../src/services/quote-cache');
@@ -90,9 +91,30 @@ describe.each([
     ]);
     expect(result.data).toMatchObject({ amountIn: 0.0011, amountOut: 2.3, fee: 0.000021 });
   });
-  it('retains the quote only for the missing leg', async () => {
-    const result = await run([transfer(weth, wallet, pool, '0.001')]);
-    expect(result.data).toMatchObject({ amountIn: 0.001, amountOut: 2.052311 });
-    expect(result.signature).toBe(hash);
+
+  it.each([
+    ['input', [transfer(usdc, pool, wallet, '2.1')], 0.0012, 2.1],
+    ['output', [transfer(weth, wallet, pool, '0.001')], 0.001, 2.052311],
+    ['input and output', [], 0.0012, 2.052311],
+  ] as const)(
+    'warns when using the quote for %s and keeps the confirmed hash',
+    async (missing, logs, amountIn, amountOut) => {
+      const warn = jest.spyOn(logger, 'warn');
+      const result = await run([...logs]);
+      expect(result).toMatchObject({ status: 1, signature: hash, data: { amountIn, amountOut, fee: 0.000021 } });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`using quoted ${missing}.`));
+      expect(quoteCache.delete).toHaveBeenCalledWith('quote-id');
+    },
+  );
+
+  it('keeps a measured zero when the wallet receives a full refund', async () => {
+    const warn = jest.spyOn(logger, 'warn');
+    const result = await run([
+      transfer(weth, wallet, pool, '0.0012'),
+      transfer(weth, pool, wallet, '0.0012'),
+      transfer(usdc, pool, wallet, '2.1'),
+    ]);
+    expect(result.data).toMatchObject({ amountIn: 0, amountOut: 2.1 });
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('using quoted'));
   });
 });
