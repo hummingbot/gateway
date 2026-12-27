@@ -1,6 +1,7 @@
 import { Provider } from '@ethersproject/providers';
 import { TradeType, Percent, Currency, CurrencyAmount, Token } from '@pancakeswap/sdk';
 import {
+  OnChainProvider,
   Pool,
   PoolType,
   SMART_ROUTER_ADDRESSES,
@@ -9,12 +10,13 @@ import {
   SwapOptions,
   SwapRouter,
   TradeConfig,
+  V3Pool,
 } from '@pancakeswap/smart-router';
 import { Pair as V2Pair, computePairAddress } from '@pancakeswap/v2-sdk';
 import IPancakeswapV3Pool from '@pancakeswap/v3-core/artifacts/contracts/PancakeV3Pool.sol/PancakeV3Pool.json';
-import { Pool as V3Pool, FeeAmount, computePoolAddress, nearestUsableTick, TICK_SPACINGS } from '@pancakeswap/v3-sdk';
+import { FeeAmount, computePoolAddress, parseProtocolFees } from '@pancakeswap/v3-sdk';
 import { BigNumber, Contract } from 'ethers';
-import { Address } from 'viem';
+import { Address, createPublicClient, custom } from 'viem';
 
 import { Ethereum } from '../../chains/ethereum/ethereum';
 import { logger } from '../../services/logger';
@@ -158,8 +160,7 @@ export class UniversalRouterService {
             const poolKey = `v3-${tokenA.address}-${tokenB.address}`;
             if (!poolAddresses.has(poolKey)) {
               poolAddresses.add(poolKey);
-              (pool as unknown as Pool).type = PoolType.V3;
-              allPools.push(pool as unknown as Pool);
+              allPools.push(pool);
               logger.info(`[UniversalRouter] Found V3 pool: ${tokenA.symbol} <-> ${tokenB.symbol}`);
             }
           }
@@ -197,12 +198,21 @@ export class UniversalRouterService {
       throw new Error(`No routes found for ${tokenIn.symbol} -> ${tokenOut.symbol}`);
     }
 
-    // const publicClient = createPublicClient({
-    //   chain: ethereum.chainId as unknown as Chain, // or the equivalent constant for BNB Chain
-    //   transport: http(ethereum.rpcUrl),
-    // });
+    // SmartRouter prices V2 from reserves but sends V3 routes to QuoterV2 via Multicall.
+    // Use Gateway's configured provider for those read-only calls, including any RPC fallback.
+    const client = createPublicClient({
+      ccipRead: false,
+      transport: custom(
+        {
+          request: ({ params: [transaction, blockTag] }) => this.provider.call(transaction, blockTag),
+        },
+        { methods: { include: ['eth_call'] }, retryCount: 0 },
+      ),
+    });
     const quoteProvider = SmartRouter.createQuoteProvider({
-      onChainProvider: undefined,
+      // Gateway and SmartRouter use different viem versions with incompatible PublicClient types.
+      onChainProvider: ({ chainId }) =>
+        chainId === this.chainId ? (client as unknown as ReturnType<OnChainProvider>) : undefined,
     });
 
     const gasPriceWei = async (): Promise<bigint> => {
@@ -327,38 +337,25 @@ export class UniversalRouterService {
 
         // Check if pool exists by querying liquidity
         const liquidity = await poolContract.liquidity();
-        if (liquidity.eq(0)) continue;
+        if (liquidity.lte(bestLiquidity)) continue;
 
-        // Get slot0 data
-        const slot0 = await poolContract.slot0();
-        const sqrtPriceX96 = slot0[0];
-        const tick = slot0[1];
-
-        // Create minimal tick data around current tick
-        const tickSpacing = TICK_SPACINGS[fee];
-        const numSurroundingTicks = 300; // Number of ticks on each side
-
-        const minTick = nearestUsableTick(tick - numSurroundingTicks * tickSpacing, tickSpacing);
-        const maxTick = nearestUsableTick(tick + numSurroundingTicks * tickSpacing, tickSpacing);
-
-        // Create tick data - for simplicity, assume all ticks have liquidity
-        const ticks = [];
-        for (let i = minTick; i <= maxTick; i += tickSpacing) {
-          ticks.push({
-            index: i,
-            liquidityNet: 0,
-            liquidityGross: 1,
-          });
-        }
-
-        // Create pool instance with tick data
-        const pool = new V3Pool(tokenA, tokenB, fee, sqrtPriceX96.toString(), liquidity.toString(), tick, ticks);
-
-        // Keep track of pool with best liquidity
-        if (liquidity.gt(bestLiquidity)) {
-          bestLiquidity = liquidity;
-          bestPool = pool;
-        }
+        // Supply SmartRouter's pool metadata. QuoterV2 walks the initialized ticks on chain.
+        const [sqrtPriceX96, tick, , , , feeProtocol] = await poolContract.slot0();
+        const [token0, token1] = tokenA.sortsBefore(tokenB) ? [tokenA, tokenB] : [tokenB, tokenA];
+        const [token0ProtocolFee, token1ProtocolFee] = parseProtocolFees(feeProtocol);
+        bestPool = {
+          type: PoolType.V3,
+          address: poolAddress,
+          token0,
+          token1,
+          fee,
+          sqrtRatioX96: sqrtPriceX96.toBigInt(),
+          liquidity: liquidity.toBigInt(),
+          tick,
+          token0ProtocolFee,
+          token1ProtocolFee,
+        };
+        bestLiquidity = liquidity;
       } catch (error) {
         // Pool doesn't exist or other error, continue to next fee tier
         continue;
