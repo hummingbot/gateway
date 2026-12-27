@@ -1,5 +1,5 @@
 import { Token, CurrencyAmount, TradeType, Percent } from '@pancakeswap/sdk';
-import { PoolType, V3_QUOTER_ADDRESSES } from '@pancakeswap/smart-router';
+import { PoolType, SMART_ROUTER_ADDRESSES, SwapRouter, V3_QUOTER_ADDRESSES } from '@pancakeswap/smart-router';
 import { computePairAddress } from '@pancakeswap/v2-sdk';
 import { abi as quoterAbi } from '@pancakeswap/v3-periphery/artifacts/contracts/interfaces/IQuoterV2.sol/IQuoterV2.json';
 import { BigNumber, Contract, utils } from 'ethers';
@@ -153,7 +153,27 @@ describe('PancakeSwap V3 router on BSC', () => {
     expect(quote.trade.inputAmount.toExact()).toBe(amountIn);
     expect(quote.trade.outputAmount.toExact()).toBe(amountOut);
     expect(quote.trade.routes[0].pools[0]).toMatchObject({ type: PoolType.V3, address: pool, tick: 0 });
-    expect(quote.methodParameters.calldata).toMatch(/^0x[0-9a-f]+$/i);
+
+    // Exact output reverses the quoter path, but the swap must still pay USDT and deliver USDC.
+    const { to, value, calldata } = quote.methodParameters;
+    expect(to).toBe(SMART_ROUTER_ADDRESSES[56]);
+    expect(BigNumber.from(value).isZero()).toBe(true);
+    const abi = new utils.Interface(SwapRouter.ABI);
+    const [deadline, calls] = abi.decodeFunctionData('multicall(uint256,bytes[])', calldata);
+    expect(deadline.toNumber()).toBe(options.deadline);
+    expect(calls).toHaveLength(1);
+    const [swap] = abi.decodeFunctionData(exactIn ? 'exactInputSingle' : 'exactOutputSingle', calls[0]);
+    expect(swap.tokenIn).toBe(usdt.address);
+    expect(swap.tokenOut).toBe(usdc.address);
+    expect(swap.recipient).toBe(options.recipient);
+    expect(swap.fee).toBe(100);
+    expect(exactIn ? swap.amountIn : swap.amountOut).toEqual(utils.parseEther('100'));
+    // With 1% tolerance, the SDK floors 99 / 1.01 for a sell and permits 101 * 1.01 for a buy.
+    if (exactIn) {
+      expect(swap.amountOutMinimum).toEqual(utils.parseEther('99').mul(100).div(101));
+    } else {
+      expect(swap.amountInMaximum).toEqual(utils.parseEther('102.01'));
+    }
   });
 
   it('does not fabricate a V3 quote when the quoter reverts', async () => {
