@@ -15,6 +15,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     throw httpErrors.badRequest('Quote not found or expired');
   }
 
+  const request = quoteCache.getRequest(quoteId, '0x');
   const ethereum = await Ethereum.getInstance(network);
   const zeroX = await ZeroX.getInstance(network);
 
@@ -82,9 +83,9 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     quote.buyTokenAddress,
     amountIn,
     amountOut,
-    undefined,
+    request?.side,
     txResponse.hash,
-    quoteCache.getRequest(quoteId, '0x')?.slippagePct,
+    request?.slippagePct,
   );
 
   // Handle different transaction states

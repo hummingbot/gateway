@@ -36,6 +36,7 @@ describe.each([
     logs: any[],
     { input = weth, output = usdc, side = 'SELL', quotedIn = '0.0012', quotedOut = '2.052311', status = 1 } = {},
   ) {
+    (quoteCache.getRequest as jest.Mock).mockReturnValue({ side, slippagePct: 1 });
     (quoteCache.get as jest.Mock).mockReturnValue({
       sellTokenAddress: input.address,
       buyTokenAddress: output.address,
@@ -82,6 +83,24 @@ describe.each([
   it('rejects a reverted receipt instead of reporting a fill', async () => {
     await expect(run([], { status: 0 })).rejects.toThrow(/failed|reverted/i);
     expect(quoteCache.delete).not.toHaveBeenCalled();
+  });
+
+  it('credits the base token on a BUY and labels the missing input as quoted', async () => {
+    const { data } = await run([transfer(weth, pool, wallet, '0.0011')], {
+      input: usdc,
+      output: weth,
+      side: 'BUY',
+      quotedIn: '2.1',
+      quotedOut: '0.001',
+    });
+    expect(data).toMatchObject({
+      amountIn: 2.1,
+      amountOut: 0.0011,
+      amountSources: { amountIn: 'quote', amountOut: 'wallet_transfer' },
+      baseTokenBalanceChange: 0.0011,
+      quoteTokenBalanceChange: -2.1,
+      slippagePct: 1,
+    });
   });
 
   it('nets refunds and sums split credits', async () => {
