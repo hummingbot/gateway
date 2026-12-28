@@ -2,6 +2,7 @@ import { BigNumber, utils, ethers } from 'ethers';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { MAX_UINT48 } from '../../../chains/ethereum/routes/approve';
+import { resolveSwapAmounts } from '../../../chains/ethereum/swap-amounts';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
@@ -206,9 +207,16 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     throw httpErrors.internalServerError(`Failed to execute swap: ${error.message}`);
   }
 
-  // Calculate expected amounts from the trade
-  const expectedAmountIn = parseFloat(quote.trade.inputAmount.toExact());
-  const expectedAmountOut = parseFloat(quote.trade.outputAmount.toExact());
+  // Keep the confirmed transaction hash even when a leg has no readable
+  // ERC-20 transfers (for example a native payout).
+  const { amountIn, amountOut, amountSources } = resolveSwapAmounts(
+    txReceipt,
+    walletAddress,
+    inputToken,
+    outputToken,
+    parseFloat(quote.trade.inputAmount.toExact()),
+    parseFloat(quote.trade.outputAmount.toExact()),
+  );
 
   // Use the new handleExecuteQuoteTransactionConfirmation helper
   // Pass txHash for pending transactions (when txReceipt is null)
@@ -216,8 +224,8 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     txReceipt,
     inputToken.address,
     outputToken.address,
-    expectedAmountIn,
-    expectedAmountOut,
+    amountIn,
+    amountOut,
     side,
     txHash,
     slippagePct,
@@ -240,14 +248,12 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   }
 
   // Transaction confirmed (status === 1)
-  logger.info(
-    `Swap executed successfully: ${expectedAmountIn} ${inputToken.symbol} -> ${expectedAmountOut} ${outputToken.symbol}`,
-  );
+  logger.info(`Swap executed successfully: ${amountIn} ${inputToken.symbol} -> ${amountOut} ${outputToken.symbol}`);
 
   // Remove quote from cache only after successful execution (confirmed)
   quoteCache.delete(quoteId);
 
-  return result;
+  return { ...result, data: result.data && { ...result.data, amountSources } };
 }
 
 export { executeQuote };

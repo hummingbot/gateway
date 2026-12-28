@@ -1,6 +1,7 @@
 import { BigNumber } from 'ethers';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
+import { resolveSwapAmounts } from '../../../chains/ethereum/swap-amounts';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
@@ -14,18 +15,19 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     throw httpErrors.badRequest('Quote not found or expired');
   }
 
+  const request = quoteCache.getRequest(quoteId, '0x');
   const ethereum = await Ethereum.getInstance(network);
   const zeroX = await ZeroX.getInstance(network);
 
   logger.info(`Executing quote ${quoteId} on ${network}`);
 
+  const sellTokenInfo = await ethereum.getToken(quote.sellTokenAddress);
+  if (!sellTokenInfo) {
+    throw httpErrors.badRequest(`Token ${quote.sellTokenAddress} not found`);
+  }
+
   // Check allowance for the sell token
   if (quote.sellTokenAddress !== ethereum.nativeTokenSymbol) {
-    const sellTokenInfo = await ethereum.getToken(quote.sellTokenAddress);
-    if (!sellTokenInfo) {
-      throw httpErrors.badRequest(`Token ${quote.sellTokenAddress} not found`);
-    }
-
     const tokenContract = ethereum.getContract(quote.sellTokenAddress, ethereum.provider);
     const allowance = await ethereum.getERC20AllowanceByAddress(
       tokenContract,
@@ -42,6 +44,16 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     }
   }
 
+  // Resolve the fallback amounts before sending. A later token lookup
+  // failure would hide the transaction hash, even for a pending swap.
+  const buyTokenInfo = await ethereum.getToken(quote.buyTokenAddress);
+  if (!buyTokenInfo) {
+    throw httpErrors.badRequest('Token info not found');
+  }
+
+  const expectedAmountIn = parseFloat(zeroX.formatTokenAmount(quote.sellAmount, sellTokenInfo.decimals));
+  const expectedAmountOut = parseFloat(zeroX.formatTokenAmount(quote.buyAmount, buyTokenInfo.decimals));
+
   // Execute the swap transaction. The gas figure 0x simulated is the floor under the node's
   // own estimate.
   const txResponse = await ethereum.sendTransactionForWallet(walletAddress, {
@@ -53,28 +65,25 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   });
   const txReceipt = await ethereum.handleTransactionExecution(txResponse);
 
-  // Get token info for formatting amounts
-  const sellTokenInfo = await ethereum.getToken(quote.sellTokenAddress);
-  const buyTokenInfo = await ethereum.getToken(quote.buyTokenAddress);
-
-  if (!sellTokenInfo || !buyTokenInfo) {
-    throw httpErrors.badRequest('Token info not found');
-  }
-
-  // Calculate expected amounts from the quote
-  const expectedAmountIn = parseFloat(zeroX.formatTokenAmount(quote.sellAmount, sellTokenInfo.decimals));
-  const expectedAmountOut = parseFloat(zeroX.formatTokenAmount(quote.buyAmount, buyTokenInfo.decimals));
+  const { amountIn, amountOut, amountSources } = resolveSwapAmounts(
+    txReceipt,
+    walletAddress,
+    { address: quote.sellTokenAddress, decimals: sellTokenInfo.decimals },
+    { address: quote.buyTokenAddress, decimals: buyTokenInfo.decimals },
+    expectedAmountIn,
+    expectedAmountOut,
+  );
 
   // Use the new handleExecuteQuoteTransactionConfirmation helper
   const result = ethereum.handleExecuteQuoteTransactionConfirmation(
     txReceipt,
     quote.sellTokenAddress,
     quote.buyTokenAddress,
-    expectedAmountIn,
-    expectedAmountOut,
-    undefined,
-    undefined,
-    quoteCache.getRequest(quoteId, '0x')?.slippagePct,
+    amountIn,
+    amountOut,
+    request?.side,
+    txResponse.hash,
+    request?.slippagePct,
   );
 
   // Handle different transaction states
@@ -91,13 +100,13 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
 
   // Transaction confirmed (status === 1)
   logger.info(
-    `Swap executed successfully: ${expectedAmountIn.toFixed(4)} ${sellTokenInfo.symbol} -> ${expectedAmountOut.toFixed(4)} ${buyTokenInfo.symbol}`,
+    `Swap executed successfully: ${amountIn.toFixed(4)} ${sellTokenInfo.symbol} -> ${amountOut.toFixed(4)} ${buyTokenInfo.symbol}`,
   );
 
   // Remove quote from cache only after successful execution (confirmed)
   quoteCache.delete(quoteId);
 
-  return result;
+  return { ...result, data: result.data && { ...result.data, amountSources } };
 }
 
 export { executeQuote };

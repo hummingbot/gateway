@@ -1,6 +1,7 @@
 import { BigNumber, utils } from 'ethers';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
+import { resolveSwapAmounts } from '../../../chains/ethereum/swap-amounts';
 import { SwapExecuteResponseType } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
@@ -54,6 +55,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
 
   // Execute the swap transaction
   let txReceipt;
+  let txHash: string | undefined;
 
   try {
     const txResponse = await ethereum.sendTransactionForWallet(walletAddress, {
@@ -63,6 +65,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       gasLimit: UNIVERSAL_ROUTER_SWAP_GAS_LIMIT,
       description: `Universal Router swap of ${inputToken.symbol}`,
     });
+    txHash = txResponse.hash;
     txReceipt = await ethereum.handleTransactionExecution(txResponse);
 
     // Log transaction info if available
@@ -115,20 +118,29 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   const expectedAmountIn = parseFloat(quote.trade.inputAmount.toExact());
   const expectedAmountOut = parseFloat(quote.trade.outputAmount.toExact());
 
+  const { amountIn, amountOut, amountSources } = resolveSwapAmounts(
+    txReceipt,
+    walletAddress,
+    inputToken,
+    outputToken,
+    expectedAmountIn,
+    expectedAmountOut,
+  );
+
   // Use the new handleExecuteQuoteTransactionConfirmation helper
   const result = ethereum.handleExecuteQuoteTransactionConfirmation(
     txReceipt,
     inputToken.address,
     outputToken.address,
-    expectedAmountIn,
-    expectedAmountOut,
+    amountIn,
+    amountOut,
     side,
-    undefined,
+    txHash,
     slippagePct,
   );
 
   // Handle different transaction states
-  if (result.status === 0) {
+  if (result.status === -1) {
     // Transaction failed
     logger.error(`Transaction failed on-chain. Receipt: ${JSON.stringify(txReceipt)}`);
     throw httpErrors.internalServerError(
@@ -143,14 +155,12 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   }
 
   // Transaction confirmed (status === 1)
-  logger.info(
-    `Swap executed successfully: ${expectedAmountIn} ${inputToken.symbol} -> ${expectedAmountOut} ${outputToken.symbol}`,
-  );
+  logger.info(`Swap executed successfully: ${amountIn} ${inputToken.symbol} -> ${amountOut} ${outputToken.symbol}`);
 
   // Remove quote from cache only after successful execution (confirmed)
   quoteCache.delete(quoteId);
 
-  return result;
+  return { ...result, data: result.data && { ...result.data, amountSources } };
 }
 
 export { executeQuote };

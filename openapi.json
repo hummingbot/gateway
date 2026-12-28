@@ -801,13 +801,37 @@
           },
           "amountIn": {
             "format": "decimal",
-            "description": "Actual amount of tokenIn swapped",
+            "description": "Input amount. Check amountSources when available for a quoted fallback.",
             "type": "string"
           },
           "amountOut": {
             "format": "decimal",
-            "description": "Actual amount of tokenOut received",
+            "description": "Output amount. Check amountSources when available for a quoted fallback.",
             "type": "string"
+          },
+          "amountSources": {
+            "description": "Source of each amount on supported routers. wallet_transfer is the net ERC-20 transfer for the wallet. quote is an estimate used when the receipt has no reliable transfer for that leg.",
+            "type": "object",
+            "properties": {
+              "amountIn": {
+                "enum": [
+                  "wallet_transfer",
+                  "quote"
+                ],
+                "type": "string"
+              },
+              "amountOut": {
+                "enum": [
+                  "wallet_transfer",
+                  "quote"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountIn",
+              "amountOut"
+            ]
           },
           "fee": {
             "format": "decimal",

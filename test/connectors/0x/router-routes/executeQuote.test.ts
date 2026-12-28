@@ -90,6 +90,10 @@ describe('POST /execute-quote (0x)', () => {
     const response = await execute(server);
 
     expect(response.statusCode).toBe(200);
+    expect(ethereum.getToken).toHaveBeenCalledTimes(2);
+    expect(ethereum.getToken.mock.invocationCallOrder[1]).toBeLessThan(
+      ethereum.sendTransactionForWallet.mock.invocationCallOrder[0],
+    );
     // 0x's estimatedGas (over gas) is the floor under the node's estimate.
     expect(ethereum.sendTransactionForWallet).toHaveBeenCalledWith(
       WALLET,
@@ -108,11 +112,24 @@ describe('POST /execute-quote (0x)', () => {
       0.1,
       150,
       undefined,
-      undefined,
+      ethereum.txResponse.hash,
       0.5,
     );
     expect(parseWire(response.body)).toMatchObject({ signature: '0xabcdef', status: 1 });
     expect(quoteCache.get(QUOTE_ID, '0x')).toBeNull();
+  });
+
+  it('rejects a missing output token before sending and keeps the quote', async () => {
+    quoteCache.set(QUOTE_ID, '0x', mockQuoteData, { slippagePct: 0.5 });
+    const ethereum = mockEthereum('1000000000000000000');
+    ethereum.getToken.mockResolvedValueOnce(mockWETH).mockResolvedValueOnce(undefined);
+
+    const response = await execute(server);
+
+    expect(response.statusCode).toBe(400);
+    expect(parseWire(response.body).message).toBe('Token info not found');
+    expect(ethereum.sendTransactionForWallet).not.toHaveBeenCalled();
+    expect(quoteCache.get(QUOTE_ID, '0x')).not.toBeNull();
   });
 
   it('should return 400 if quote not found', async () => {
