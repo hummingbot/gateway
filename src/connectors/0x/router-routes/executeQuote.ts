@@ -21,13 +21,13 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
 
   logger.info(`Executing quote ${quoteId} on ${network}`);
 
+  const sellTokenInfo = await ethereum.getToken(quote.sellTokenAddress);
+  if (!sellTokenInfo) {
+    throw httpErrors.badRequest(`Token ${quote.sellTokenAddress} not found`);
+  }
+
   // Check allowance for the sell token
   if (quote.sellTokenAddress !== ethereum.nativeTokenSymbol) {
-    const sellTokenInfo = await ethereum.getToken(quote.sellTokenAddress);
-    if (!sellTokenInfo) {
-      throw httpErrors.badRequest(`Token ${quote.sellTokenAddress} not found`);
-    }
-
     const tokenContract = ethereum.getContract(quote.sellTokenAddress, ethereum.provider);
     const allowance = await ethereum.getERC20AllowanceByAddress(
       tokenContract,
@@ -44,6 +44,16 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     }
   }
 
+  // Resolve the fallback amounts before sending. A later token lookup
+  // failure would hide the transaction hash, even for a pending swap.
+  const buyTokenInfo = await ethereum.getToken(quote.buyTokenAddress);
+  if (!buyTokenInfo) {
+    throw httpErrors.badRequest('Token info not found');
+  }
+
+  const expectedAmountIn = parseFloat(zeroX.formatTokenAmount(quote.sellAmount, sellTokenInfo.decimals));
+  const expectedAmountOut = parseFloat(zeroX.formatTokenAmount(quote.buyAmount, buyTokenInfo.decimals));
+
   // Execute the swap transaction. The gas figure 0x simulated is the floor under the node's
   // own estimate.
   const txResponse = await ethereum.sendTransactionForWallet(walletAddress, {
@@ -54,18 +64,6 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
     description: `0x swap of ${quote.sellAmount} ${quote.sellTokenAddress}`,
   });
   const txReceipt = await ethereum.handleTransactionExecution(txResponse);
-
-  // Get token info for formatting amounts
-  const sellTokenInfo = await ethereum.getToken(quote.sellTokenAddress);
-  const buyTokenInfo = await ethereum.getToken(quote.buyTokenAddress);
-
-  if (!sellTokenInfo || !buyTokenInfo) {
-    throw httpErrors.badRequest('Token info not found');
-  }
-
-  // Calculate expected amounts from the quote
-  const expectedAmountIn = parseFloat(zeroX.formatTokenAmount(quote.sellAmount, sellTokenInfo.decimals));
-  const expectedAmountOut = parseFloat(zeroX.formatTokenAmount(quote.buyAmount, buyTokenInfo.decimals));
 
   const { amountIn, amountOut, amountSources } = resolveSwapAmounts(
     txReceipt,
