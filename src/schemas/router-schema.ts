@@ -164,6 +164,16 @@ export const ExecuteSwapRequest = Type.Object(
 );
 export type ExecuteSwapRequestType = Static<typeof ExecuteSwapRequest>;
 
+const SwapAmountSource = Type.String({ enum: ['wallet_transfer', 'quote'] });
+export const SwapAmountSources = Type.Object(
+  { amountIn: SwapAmountSource, amountOut: SwapAmountSource },
+  {
+    description:
+      'Source of each amount on supported routers. wallet_transfer is the net ERC-20 transfer for the wallet. ' +
+      'quote is an estimate used when the receipt has no reliable transfer for that leg.',
+  },
+);
+
 export const SwapExecuteResponse = Type.Object(
   {
     signature: Type.String({
@@ -184,11 +194,12 @@ export const SwapExecuteResponse = Type.Object(
             description: 'Address of the token swapped to',
           }),
           amountIn: DecimalNumber({
-            description: 'Actual amount of tokenIn swapped',
+            description: 'Input amount. Check amountSources when available for a quoted fallback.',
           }),
           amountOut: DecimalNumber({
-            description: 'Actual amount of tokenOut received',
+            description: 'Output amount. Check amountSources when available for a quoted fallback.',
           }),
+          amountSources: Type.Optional(SwapAmountSources),
           fee: DecimalNumber({
             description: 'Transaction fee paid',
           }),

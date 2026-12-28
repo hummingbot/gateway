@@ -54,18 +54,24 @@ export function resolveSwapAmounts(
   quotedIn: number,
   quotedOut: number,
 ) {
-  let amountIn = quotedIn;
-  let amountOut = quotedOut;
+  let spent: number | undefined;
+  let received: number | undefined;
   if (txReceipt?.status === 1) {
-    const spent = walletTransferAmount(txReceipt, walletAddress, inputToken, 'input');
-    const received = walletTransferAmount(txReceipt, walletAddress, outputToken, 'output');
+    spent = walletTransferAmount(txReceipt, walletAddress, inputToken, 'input');
+    received = walletTransferAmount(txReceipt, walletAddress, outputToken, 'output');
     if (spent === undefined || received === undefined) {
       const missing = spent === undefined ? (received === undefined ? 'input and output' : 'input') : 'output';
       logger.warn(`No reliable ${missing} transfers in ${txReceipt.transactionHash}, using quoted ${missing}.`);
     }
-    amountIn = spent ?? amountIn;
-    amountOut = received ?? amountOut;
   }
 
-  return { amountIn, amountOut };
+  // A measured zero or a transfer equal to the quote is still receipt evidence.
+  return {
+    amountIn: spent ?? quotedIn,
+    amountOut: received ?? quotedOut,
+    amountSources: {
+      amountIn: spent === undefined ? 'quote' : 'wallet_transfer',
+      amountOut: received === undefined ? 'quote' : 'wallet_transfer',
+    } as const,
+  };
 }

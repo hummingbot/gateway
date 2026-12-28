@@ -118,7 +118,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   const expectedAmountIn = parseFloat(quote.trade.inputAmount.toExact());
   const expectedAmountOut = parseFloat(quote.trade.outputAmount.toExact());
 
-  const { amountIn, amountOut } = resolveSwapAmounts(
+  const { amountIn, amountOut, amountSources } = resolveSwapAmounts(
     txReceipt,
     walletAddress,
     inputToken,
@@ -160,7 +160,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
   // Remove quote from cache only after successful execution (confirmed)
   quoteCache.delete(quoteId);
 
-  return result;
+  return { ...result, data: result.data && { ...result.data, amountSources } };
 }
 
 export { executeQuote };

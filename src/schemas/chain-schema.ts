@@ -4,6 +4,7 @@ import { networks as ethereumNetworks } from '../chains/ethereum/ethereum.config
 import { networks as solanaNetworks } from '../chains/solana/solana.config';
 
 import { DecimalNumber } from './decimal-field';
+import { SwapAmountSources } from './router-schema';
 
 /**
  * Every network the chain routes accept, read from the chain configs rather than
@@ -267,11 +268,12 @@ export const ChainExecuteSwapResponseSchema = Type.Object(
             description: 'Address of the token swapped to',
           }),
           amountIn: DecimalNumber({
-            description: 'Actual amount of tokenIn swapped',
+            description: 'Input amount. Check amountSources when available for a quoted fallback.',
           }),
           amountOut: DecimalNumber({
-            description: 'Actual amount of tokenOut received',
+            description: 'Output amount. Check amountSources when available for a quoted fallback.',
           }),
+          amountSources: Type.Optional(SwapAmountSources),
           fee: DecimalNumber({
             description: 'Transaction fee paid',
           }),

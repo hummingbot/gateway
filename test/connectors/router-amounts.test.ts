@@ -4,8 +4,10 @@ import { Ethereum } from '../../src/chains/ethereum/ethereum';
 import { ZeroX } from '../../src/connectors/0x/0x';
 import { executeQuote as zeroX } from '../../src/connectors/0x/router-routes/executeQuote';
 import { executeQuote as pancake } from '../../src/connectors/pancakeswap/router-routes/executeQuote';
+import { ChainExecuteSwapResponseSchema } from '../../src/schemas/chain-schema';
 import { logger } from '../../src/services/logger';
 import { quoteCache } from '../../src/services/quote-cache';
+import { fastifyWithTypeProvider } from '../utils/testUtils';
 
 jest.mock('../../src/services/quote-cache');
 
@@ -102,10 +104,31 @@ describe.each([
       const warn = jest.spyOn(logger, 'warn');
       const result = await run([...logs]);
       expect(result).toMatchObject({ status: 1, signature: hash, data: { amountIn, amountOut, fee: 0.000021 } });
+      expect(result.data.amountSources).toEqual({
+        amountIn: missing.includes('input') ? 'quote' : 'wallet_transfer',
+        amountOut: missing.includes('output') ? 'quote' : 'wallet_transfer',
+      });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(`using quoted ${missing}.`));
       expect(quoteCache.delete).toHaveBeenCalledWith('quote-id');
     },
   );
+
+  it('serializes a measured input equal to its quote alongside a quoted output', async () => {
+    const result = await run([transfer(weth, wallet, pool, '0.0012')]);
+    const server = fastifyWithTypeProvider();
+    try {
+      server.get('/', { schema: { response: { 200: ChainExecuteSwapResponseSchema } } }, async () => result);
+      const response = await server.inject({ method: 'GET', url: '/' });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().data).toMatchObject({
+        amountIn: '0.0012',
+        amountOut: '2.052311',
+        amountSources: { amountIn: 'wallet_transfer', amountOut: 'quote' },
+      });
+    } finally {
+      await server.close();
+    }
+  });
 
   it('keeps a measured zero when the wallet receives a full refund', async () => {
     const warn = jest.spyOn(logger, 'warn');
@@ -115,6 +138,7 @@ describe.each([
       transfer(usdc, pool, wallet, '2.1'),
     ]);
     expect(result.data).toMatchObject({ amountIn: 0, amountOut: 2.1 });
+    expect(result.data.amountSources).toEqual({ amountIn: 'wallet_transfer', amountOut: 'wallet_transfer' });
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('using quoted'));
   });
 });

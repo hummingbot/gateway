@@ -68,6 +68,7 @@ describe('Uniswap router execution amounts', () => {
     expect(data).toMatchObject({
       amountIn: 0.0012,
       amountOut: 2.052596,
+      amountSources: { amountIn: 'wallet_transfer', amountOut: 'wallet_transfer' },
       baseTokenBalanceChange: -0.0012,
       quoteTokenBalanceChange: 2.052596,
       fee: 0.000021,
@@ -116,6 +117,7 @@ describe('Uniswap router execution amounts', () => {
       { ...transfer(usdc, pool, wallet, '4'), data: '0xff' },
     ]);
     expect(result).toMatchObject({ signature: hash, status: 1, data: { amountIn: 0.0011, amountOut: 2.052311 } });
+    expect(result.data.amountSources).toEqual({ amountIn: 'wallet_transfer', amountOut: 'quote' });
   });
 
   it('ignores removed transfers, non-Transfer events and transfers to other accounts', async () => {
