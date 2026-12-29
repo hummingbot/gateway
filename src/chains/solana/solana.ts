@@ -813,10 +813,9 @@ export class Solana {
     }
     const totalAmount = BigInt(existing.parsedAccount.amount) + BigInt(entry.parsedAccount.amount);
     const decimals = existing.parsedAccount.decimals ?? entry.parsedAccount.decimals ?? tokenInList?.decimals;
-    const uiAmount =
-      decimals != null
-        ? Number(totalAmount) / Math.pow(10, decimals)
-        : (existing.parsedAccount.uiAmount ?? 0) + (entry.parsedAccount.uiAmount ?? 0);
+    // Without decimals the balance cannot be scaled here; leaving uiAmount unset makes
+    // getTokenBalanceWithMintInfo read the mint instead of reporting zero.
+    const uiAmount = decimals != null ? Number(totalAmount) / Math.pow(10, decimals) : undefined;
     tokenAccountsMap.set(mintAddress, {
       parsedAccount: {
         ...existing.parsedAccount,
@@ -945,7 +944,8 @@ export class Solana {
               mint: accountData.mint,
               owner: accountData.owner,
               amount: accountData.amount,
-              decimals: 0, // Will be fetched from mint if needed
+              // Unknown here; the balance getters use the token list or the mint.
+              decimals: undefined,
               isNative: accountData.isNativeOption === 1,
               delegatedAmount: accountData.delegatedAmount,
               delegate: accountData.delegateOption === 1 ? accountData.delegate : null,
