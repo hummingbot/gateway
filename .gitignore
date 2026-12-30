@@ -25,3 +25,6 @@ src/**/*.js.map
 
 # MCP servers configuration
 .mcp.json
+
+# Local environment file (held out of git — e.g. GATEWAY_PASSPHRASE for docker compose)
+.env

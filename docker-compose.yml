@@ -22,8 +22,10 @@ services:
       - GATEWAY_ENABLE_DOCS=true # /docs reachable via the host loopback
       # Required — there is no shipped default (hummingbot/gateway#779): this passphrase
       # encrypts every wallet file in conf/wallets/, and the old placeholder `a` booted and
-      # worked as-is. `:?` makes docker compose stop with this message until you export
-      # GATEWAY_PASSPHRASE or put it in a .env file next to this one. Use a long, random
-      # passphrase — see README.md → Security.
-      - GATEWAY_PASSPHRASE=${GATEWAY_PASSPHRASE:?set GATEWAY_PASSPHRASE to a long, random passphrase - see README.md Security}
+      # worked as-is. `:?` makes every docker compose command stop with this message until
+      # GATEWAY_PASSPHRASE is set, so put it in a .env file next to this one: compose loads
+      # .env for every command (up, logs, down, restart), while an `export` only covers the
+      # current shell. Existing wallets need the passphrase they were encrypted with (the old
+      # default was `a`) — see README.md → Installation with Docker Compose and Security.
+      - GATEWAY_PASSPHRASE=${GATEWAY_PASSPHRASE:?set GATEWAY_PASSPHRASE in .env next to docker-compose.yml - see README.md}
       - DEV=true # set to false to require certificates for HTTPS

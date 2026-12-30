@@ -206,8 +206,12 @@ wallet. Essentials:
   file ever leaks — defeating the encryption. Use a long, random passphrase (24+ random
   characters or a 6-word diceware phrase) and store it separately from where `conf/wallets/`
   is backed up. Gateway warns at startup when the passphrase is a well-known default (`a`,
-  `admin`, …) or shorter than 16 characters, and `docker-compose.yml` ships no default: it
-  refuses to start until `GATEWAY_PASSPHRASE` is set.
+  `admin`, …) or shorter than 16 characters, and `docker-compose.yml` ships no default:
+  `docker compose up` stops until `GATEWAY_PASSPHRASE` is set (put it in `.env` next to
+  `docker-compose.yml` — see [Installation with Docker Compose](#installation-with-docker-compose)).
+  Never regenerate the passphrase of an existing deployment: the wallets in `conf/wallets/`
+  only decrypt with the exact value that encrypted them (`a` for wallets created with the old
+  compose default).
 - **Treat the trading bot/agent as an untrusted client** — keep private keys out of its
   context; Gateway signs internally and never returns raw keys.
 - **Rate limiting** (100 req/min, escalating to a temporary lockout) applies only to
@@ -356,17 +360,34 @@ git checkout core-2.8
 ### Step 2: Configure Environment Variables
 
 `docker-compose.yml` ships no default passphrase: `docker compose up` stops until
-`GATEWAY_PASSPHRASE` is set (export it, or put it in a `.env` file next to
-`docker-compose.yml`), or you can replace the placeholder by editing `docker-compose.yml`
-directly:
+`GATEWAY_PASSPHRASE` is set. Put the value in a `.env` file next to `docker-compose.yml`.
+Docker Compose loads that file for every command (`up`, `logs`, `down`, `restart`), so the
+passphrase is there again from any new shell and after container recreation.
+
+**New deployment** — generate a long, random passphrase once and store it somewhere safe
+(you need that same value to decrypt your wallets later):
 
 ```bash
-export GATEWAY_PASSPHRASE="$(openssl rand -hex 24)" # or your own long, random passphrase
+echo "GATEWAY_PASSPHRASE=$(openssl rand -hex 24)" >> .env # or your own long, random passphrase
 ```
+
+**Existing deployment** — do not generate a new value. A wallet file in `./conf/wallets`
+only decrypts with the exact passphrase that encrypted it, so set `GATEWAY_PASSPHRASE` to
+the passphrase your wallets already use (the old compose default was `a`):
+
+```bash
+echo "GATEWAY_PASSPHRASE='<the passphrase your wallets already use>'" >> .env
+```
+
+If you `export GATEWAY_PASSPHRASE=...` in your shell instead, it applies to that shell only:
+Compose requires the variable whenever it loads the project, so `docker compose up`,
+`logs`, `down` and `restart` in another terminal stop with `required variable
+GATEWAY_PASSPHRASE is missing a value` until you export it there too.
 
 ```yaml
 environment:
-  - GATEWAY_PASSPHRASE=${GATEWAY_PASSPHRASE:?set a strong passphrase} # required
+  # Required — Docker Compose reads the value from .env (or the environment) for every command
+  - GATEWAY_PASSPHRASE=${GATEWAY_PASSPHRASE:?set GATEWAY_PASSPHRASE in .env next to docker-compose.yml - see README.md}
   - DEV=true # Set to false for HTTPS mode (requires certificates)
 ```
 
