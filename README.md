@@ -208,7 +208,8 @@ wallet. Essentials:
   is backed up. Gateway warns at startup when the passphrase is a well-known default (`a`,
   `admin`, …) or shorter than 16 characters, and `docker-compose.yml` ships no default:
   `docker compose up` stops until `GATEWAY_PASSPHRASE` is set (put it in `.env` next to
-  `docker-compose.yml` — see [Installation with Docker Compose](#installation-with-docker-compose)).
+  `docker-compose.yml`, readable only by your user via `chmod 600 .env` — see
+  [Installation with Docker Compose](#installation-with-docker-compose)).
   Never regenerate the passphrase of an existing deployment: the wallets in `conf/wallets/`
   only decrypt with the exact value that encrypted them (`a` for wallets created with the old
   compose default).
@@ -369,6 +370,7 @@ passphrase is there again from any new shell and after container recreation.
 
 ```bash
 echo "GATEWAY_PASSPHRASE=$(openssl rand -hex 24)" >> .env # or your own long, random passphrase
+chmod 600 .env
 ```
 
 **Existing deployment** — do not generate a new value. A wallet file in `./conf/wallets`
@@ -377,7 +379,14 @@ the passphrase your wallets already use (the old compose default was `a`):
 
 ```bash
 echo "GATEWAY_PASSPHRASE='<the passphrase your wallets already use>'" >> .env
+chmod 600 .env
 ```
+
+`chmod 600 .env` leaves the file readable only by your user. With a common `umask` of `022`,
+the redirect would otherwise create `.env` as `0644`, so on a shared host other users who
+can reach the checkout could read the wallet passphrase. The `chmod` also tightens an
+existing `.env`: `.gitignore` and `.dockerignore` keep the file out of git and the Docker
+build context, but do not change its permissions.
 
 If you `export GATEWAY_PASSPHRASE=...` in your shell instead, it applies to that shell only:
 Compose requires the variable whenever it loads the project, so `docker compose up`,
