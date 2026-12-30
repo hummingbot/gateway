@@ -16,9 +16,11 @@ import {
   isSensitivePath,
   isTrustedLocalAddress,
   isWeakApiKey,
+  isWeakWalletPassphrase,
   lockoutSetting,
   loadOrCreateApiKey,
   recordAuthFailure,
+  walletPassphraseWarning,
 } from '../../src/services/gateway-security';
 
 describe('gateway-security', () => {
@@ -231,6 +233,50 @@ describe('gateway-security', () => {
     });
     it('accepts a generated-length key', () => {
       expect(() => assertStrongApiKey('b'.repeat(64))).not.toThrow();
+    });
+  });
+
+  describe('isWeakWalletPassphrase', () => {
+    it.each([
+      '',
+      '   ',
+      'a', // the value docker-compose.yml used to ship
+      'admin', // the value the Hummingbot docs and hummingbot client compose use
+      'ADMIN', // case-insensitive
+      'Admin123',
+      'password',
+      'changeme',
+      'hummingbot',
+      'test',
+      'a'.repeat(15), // one under the minimum
+      'short pass',
+      '  admin  ', // trimmed before comparison
+    ])('true for weak passphrase %p', (p) => {
+      expect(isWeakWalletPassphrase(p)).toBe(true);
+    });
+    it.each(['a'.repeat(16), 'correct horse battery staple', 'k9#Vt2!mQx7@Lp4$'])(
+      'false for strong passphrase %p',
+      (p) => {
+        expect(isWeakWalletPassphrase(p)).toBe(false);
+      },
+    );
+  });
+
+  describe('walletPassphraseWarning', () => {
+    it('returns null for a strong passphrase', () => {
+      expect(walletPassphraseWarning('correct horse battery staple')).toBeNull();
+      expect(walletPassphraseWarning('b'.repeat(16))).toBeNull();
+    });
+    it('names a well-known default as such', () => {
+      const warning = walletPassphraseWarning('admin');
+      expect(warning).toContain('⚠️');
+      expect(warning).toContain('well-known default');
+      expect(warning).toContain('GATEWAY_PASSPHRASE');
+    });
+    it('reports a short passphrase by length and never echoes its value into the logs', () => {
+      const warning = walletPassphraseWarning('hunter2hunter2!');
+      expect(warning).toContain('shorter than 16 characters');
+      expect(warning).not.toContain('hunter2');
     });
   });
 

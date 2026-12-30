@@ -11,15 +11,28 @@ export namespace ConfigManagerCertPassphrase {
   };
 
   /**
-   * Read the passphrase for SSL/startup from command line or environment.
-   * This is used for server initialization, SSL certificates, and wallet encryption.
+   * The passphrase from --passphrase or GATEWAY_PASSPHRASE, or undefined when neither is set.
+   * Does not log or exit — for callers that only want to inspect it (e.g. the startup
+   * strength warning, hummingbot/gateway#779).
    */
-  export const readPassphrase = (): string | undefined => {
+  export const getPassphrase = (): string | undefined => {
     const argv = argvParser(process.argv, { string: [PASSPHRASE_ARGUMENT] });
     if (argv[PASSPHRASE_ARGUMENT]) {
       return argv[PASSPHRASE_ARGUMENT];
     } else if (process.env[PASSPHRASE_ENV]) {
       return process.env[PASSPHRASE_ENV];
+    }
+    return undefined;
+  };
+
+  /**
+   * Read the passphrase for SSL/startup from command line or environment.
+   * This is used for server initialization, SSL certificates, and wallet encryption.
+   */
+  export const readPassphrase = (): string | undefined => {
+    const passphrase = getPassphrase();
+    if (passphrase) {
+      return passphrase;
     }
 
     // the compiler does not know that bindings._exit() will end the function

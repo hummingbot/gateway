@@ -205,7 +205,9 @@ wallet. Essentials:
   (scrypt + AES-256-GCM). A weak passphrase (e.g. `a`) can be brute-forced in seconds if a key
   file ever leaks — defeating the encryption. Use a long, random passphrase (24+ random
   characters or a 6-word diceware phrase) and store it separately from where `conf/wallets/`
-  is backed up.
+  is backed up. Gateway warns at startup when the passphrase is a well-known default (`a`,
+  `admin`, …) or shorter than 16 characters, and `docker-compose.yml` ships no default: it
+  refuses to start until `GATEWAY_PASSPHRASE` is set.
 - **Treat the trading bot/agent as an untrusted client** — keep private keys out of its
   context; Gateway signs internally and never returns raw keys.
 - **Rate limiting** (100 req/min, escalating to a temporary lockout) applies only to
@@ -353,11 +355,18 @@ git checkout core-2.8
 
 ### Step 2: Configure Environment Variables
 
-Edit `docker-compose.yml` to set your desired configuration:
+`docker-compose.yml` ships no default passphrase: `docker compose up` stops until
+`GATEWAY_PASSPHRASE` is set (export it, or put it in a `.env` file next to
+`docker-compose.yml`), or you can replace the placeholder by editing `docker-compose.yml`
+directly:
+
+```bash
+export GATEWAY_PASSPHRASE="$(openssl rand -hex 24)" # or your own long, random passphrase
+```
 
 ```yaml
 environment:
-  - GATEWAY_PASSPHRASE=a # Replace with a strong passphrase
+  - GATEWAY_PASSPHRASE=${GATEWAY_PASSPHRASE:?set a strong passphrase} # required
   - DEV=true # Set to false for HTTPS mode (requires certificates)
 ```
 
