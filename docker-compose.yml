@@ -10,7 +10,7 @@ services:
       # Published on the HOST LOOPBACK ONLY — Gateway is not reachable from your network by
       # default. To expose it deliberately, change to "0.0.0.0:15888:15888", set
       # GATEWAY_REQUIRE_AUTH=true (then copy conf/api-key into your client), and ideally put
-      # it behind a VPN/Tailscale. See docs/security-hardening.md. (hummingbot/gateway#652)
+      # it behind a VPN/Tailscale. See README.md → Security. (hummingbot/gateway#652)
       - "127.0.0.1:15888:15888"
     volumes:
       - ./conf:/home/gateway/conf
@@ -20,5 +20,12 @@ services:
       # The container binds all interfaces internally; the host only publishes on loopback above.
       - GATEWAY_BIND_ADDRESS=0.0.0.0
       - GATEWAY_ENABLE_DOCS=true # /docs reachable via the host loopback
-      - GATEWAY_PASSPHRASE=a # ⚠️ CHANGE THIS — use a long, random passphrase (see docs/security-hardening.md)
+      # Required — there is no shipped default (hummingbot/gateway#779): this passphrase
+      # encrypts every wallet file in conf/wallets/, and the old placeholder `a` booted and
+      # worked as-is. `:?` makes every docker compose command stop with this message until
+      # GATEWAY_PASSPHRASE is set, so put it in a .env file next to this one: compose loads
+      # .env for every command (up, logs, down, restart), while an `export` only covers the
+      # current shell. Existing wallets need the passphrase they were encrypted with (the old
+      # default was `a`) — see README.md → Installation with Docker Compose and Security.
+      - GATEWAY_PASSPHRASE=${GATEWAY_PASSPHRASE:?set GATEWAY_PASSPHRASE in .env next to docker-compose.yml - see README.md}
       - DEV=true # set to false to require certificates for HTTPS

@@ -23,6 +23,7 @@ import * as chainSchemas from './schemas/chain-schema';
 import * as clmmSchemas from './schemas/clmm-schema';
 import * as errorSchemas from './schemas/error-schema';
 import * as routerSchemas from './schemas/router-schema';
+import { ConfigManagerCertPassphrase } from './services/config-manager-cert-passphrase';
 import { ConfigManagerV2 } from './services/config-manager-v2';
 import {
   assertStrongApiKey,
@@ -34,6 +35,7 @@ import {
   isSensitivePath,
   isTrustedLocalAddress,
   loadOrCreateApiKey,
+  walletPassphraseWarning,
 } from './services/gateway-security';
 import { logger } from './services/logger';
 import { OPERATION_IDS } from './services/operation-ids';
@@ -580,6 +582,17 @@ export const startGateway = async () => {
           `Network requests to fund-moving routes require the API token (conf/api-key or GATEWAY_API_KEY). ` +
           `Prefer keeping Gateway on 127.0.0.1 and reaching it over a VPN/Tailscale.`,
       );
+    }
+
+    // Warn when the wallet-encryption passphrase is weak or a well-known default
+    // (hummingbot/gateway#779). Warned, not refused: wallets already encrypted under a weak
+    // passphrase must stay readable, and there is no rotation path yet (#660 §3). New
+    // deployments cannot pick up the old compose default `a` — docker-compose.yml no longer
+    // ships one.
+    const walletPassphrase = ConfigManagerCertPassphrase.getPassphrase();
+    if (walletPassphrase !== undefined) {
+      const warning = walletPassphraseWarning(walletPassphrase);
+      if (warning) logger.warn(warning);
     }
 
     if (devMode) {

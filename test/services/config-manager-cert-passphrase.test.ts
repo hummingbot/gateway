@@ -64,3 +64,33 @@ describe('ConfigManagerCertPassphrase.readPassphrase', () => {
     delete process.env['GATEWAY_PASSPHRASE'];
   });
 });
+
+describe('ConfigManagerCertPassphrase.getPassphrase', () => {
+  afterEach(() => {
+    delete process.env['GATEWAY_PASSPHRASE'];
+  });
+
+  it('is undefined when neither the argument nor the env variable is set, without exiting', () => {
+    delete process.env['GATEWAY_PASSPHRASE'];
+
+    let exited = false;
+    patch(ConfigManagerCertPassphrase.bindings, '_exit', () => {
+      exited = true;
+    });
+    expect(ConfigManagerCertPassphrase.getPassphrase()).toBeUndefined();
+    expect(exited).toEqual(false);
+    unpatch();
+  });
+
+  it('reads the env variable when no argument is given', () => {
+    process.env['GATEWAY_PASSPHRASE'] = 'env_var_passphrase';
+    expect(ConfigManagerCertPassphrase.getPassphrase()).toEqual('env_var_passphrase');
+  });
+
+  it('prefers the argument over the env variable', () => {
+    process.env['GATEWAY_PASSPHRASE'] = 'env_var_passphrase';
+    process.argv.push('--passphrase=args_passphrase');
+    expect(ConfigManagerCertPassphrase.getPassphrase()).toEqual('args_passphrase');
+    process.argv.pop();
+  });
+});

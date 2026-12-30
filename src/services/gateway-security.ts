@@ -236,6 +236,48 @@ export function assertStrongApiKey(key: string): void {
 }
 
 /**
+ * Wallet-encryption passphrase checks (hummingbot/gateway#779).
+ *
+ * Every file in conf/wallets/ is encrypted under this one value (scrypt + AES-256-GCM,
+ * #652 §3), so at-rest encryption is only as strong as the passphrase fed to it. Unlike the
+ * API key, a weak passphrase is WARNED about at startup rather than refused: wallets already
+ * encrypted under it — including under the `a` the shipped docker-compose.yml used to set —
+ * must stay readable, and there is no passphrase-rotation path yet (#660 §3).
+ */
+export const MIN_WALLET_PASSPHRASE_LENGTH = 16;
+
+// Values shipped in Hummingbot's own compose files, docs and scripts (gateway, hummingbot,
+// hummingbot-site, hummingbot/skills), plus the hummingbot-api doctor.sh list. These are what
+// an attacker tries first and what operators copy in from the docs. Compared case-insensitively.
+const WELL_KNOWN_DEFAULT_PASSPHRASES = ['a', 'admin', 'admin123', 'password', 'changeme', 'hummingbot', 'test'];
+
+/** True for a passphrase that is a well-known default or shorter than 16 characters. */
+export function isWeakWalletPassphrase(passphrase: string): boolean {
+  const trimmed = passphrase.trim();
+  return (
+    trimmed.length < MIN_WALLET_PASSPHRASE_LENGTH || WELL_KNOWN_DEFAULT_PASSPHRASES.includes(trimmed.toLowerCase())
+  );
+}
+
+/**
+ * The ⚠️ warning to log for a weak wallet passphrase, or null when it is fine. Never echoes
+ * the passphrase itself — a short-but-real passphrase must not be written to the logs.
+ */
+export function walletPassphraseWarning(passphrase: string): string | null {
+  if (!isWeakWalletPassphrase(passphrase)) return null;
+  const reason = WELL_KNOWN_DEFAULT_PASSPHRASES.includes(passphrase.trim().toLowerCase())
+    ? 'it is a well-known default'
+    : `it is shorter than ${MIN_WALLET_PASSPHRASE_LENGTH} characters`;
+  return (
+    `⚠️  The wallet-encryption passphrase (GATEWAY_PASSPHRASE / --passphrase) is weak — ${reason}. ` +
+    `It is all that protects the files in conf/wallets/ if they leak, and a weak one can be ` +
+    `brute-forced in seconds. Use a long, random passphrase (24+ random characters or a 6-word ` +
+    `diceware phrase) and keep it out of any backup of conf/. Wallets already encrypted under the ` +
+    `current passphrase keep working.`
+  );
+}
+
+/**
  * True when Gateway is running inside a container (Docker/Podman). Uses the same markers the
  * Hummingbot API relies on, so the two stay in agreement about the deployment shape.
  */
